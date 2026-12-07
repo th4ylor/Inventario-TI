@@ -1,0 +1,51 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const path=require('node:path');
+(async()=>{
+ const root=path.resolve('inventario-ti');
+ const srv=spawn(process.env.CATALOG_PYTHON,[path.join(__dirname,'catalog-preview.py')],{cwd:root,windowsHide:true,env:{...process.env,PYTHONPATH:[root,path.join(root,'.dependencies')].join(';')},stdio:['ignore','ignore','inherit']});
+ let browser;
+ try{
+  const base='http://127.0.0.1:8794';
+  for(let i=0;i<40;i++){if(srv.exitCode!==null)throw Error('Servidor indisponível');if(await fetch(base+'/health').then(r=>r.ok).catch(()=>false))break;await new Promise(r=>setTimeout(r,250));}
+  browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+  const p=await browser.newPage({viewport:{width:1280,height:800}});
+  p.setDefaultTimeout(6000);
+  await p.goto(base);
+  await p.locator('#name-label input').fill('Teste de catálogo');
+  await p.locator('[name=username]').fill('qa-catalogo');
+  await p.locator('[name=password]').fill('temporaria-para-teste');
+  await p.locator('[name=password_confirm]').fill('temporaria-para-teste');
+  await p.locator('#auth-submit').click();
+  await p.getByRole('button',{name:'Preencher manualmente'}).click();
+  await p.getByLabel('Nome técnico').fill('Equipamento de teste');
+  await p.getByLabel('Categoria',{exact:true}).fill('Rede');
+  await p.getByRole('button',{name:'Continuar'}).click();
+  await p.getByLabel('Conferi a identificação').check();
+  await p.getByRole('button',{name:'Confirmar cadastro'}).click();
+  await p.getByRole('button',{name:'Ficha técnica'}).click();
+  await p.getByRole('button',{name:'Editar cadastro'}).click();
+  const photo=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=120;c.height=80;return c.toDataURL().split(',')[1]});
+  await p.locator('#photo-input').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+  await p.getByText('Ilustração pronta.',{exact:false}).waitFor();
+  await p.getByRole('button',{name:'Continuar'}).click();
+  await p.getByRole('button',{name:'Salvar alterações'}).click();
+  await p.getByRole('button',{name:'Ficha técnica'}).click();
+  await p.getByText('Ver foto original').click();
+  const original=p.locator('.catalog-original img');
+  await original.evaluate(img=>img.decode());
+  const src=await original.getAttribute('src');
+  await p.getByRole('button',{name:'Fechar janela'}).click();
+  await p.locator('nav [data-view=inventory]').click();
+  const card=p.locator('.product-card');
+  await card.getByText('Ilustração IA').waitFor();
+  await card.locator('img').evaluate(img=>img.decode());
+  assert.notEqual(await card.locator('img').getAttribute('src'),src);
+  await p.setViewportSize({width:360,height:800});
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await card.getByRole('button',{name:'Equipamento de teste'}).click();
+  await p.getByRole('button',{name:'Ficha técnica'}).click();
+  console.log('Confirmados no navegador: edição de cadastro antigo, upload, capa automática simulada, foto original independente e cartão em tela de 360 px.');
+ }finally{if(browser)await browser.close();srv.kill();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

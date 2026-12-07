@@ -1,0 +1,146 @@
+import sqlite3
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from flask import g, current_app
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+ id INTEGER PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL
+ CHECK(role IN ('admin','operator','viewer')), active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_limits (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, reset_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS locations (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent_id INTEGER REFERENCES locations(id), usable INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS location_unique ON locations(COALESCE(parent_id,0), name COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS photos (
+ id TEXT PRIMARY KEY, filename TEXT NOT NULL UNIQUE, actor TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS illustrations (
+ photo_id TEXT PRIMARY KEY REFERENCES photos(id), cover_id TEXT REFERENCES photos(id),
+ lease TEXT, started INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analyses (
+ photo_id TEXT PRIMARY KEY REFERENCES photos(id), status TEXT NOT NULL,
+ started_at INTEGER NOT NULL, result TEXT, model TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+ id INTEGER PRIMARY KEY, sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ name TEXT NOT NULL, category TEXT NOT NULL, manufacturer TEXT NOT NULL DEFAULT '',
+ model TEXT NOT NULL DEFAULT '', specifications TEXT NOT NULL DEFAULT '',
+ mode TEXT NOT NULL CHECK(mode IN ('bulk','individual')), unit TEXT NOT NULL DEFAULT 'un',
+ minimum INTEGER NOT NULL DEFAULT 0 CHECK(minimum>=0), target INTEGER NOT NULL DEFAULT 0 CHECK(target>=minimum),
+ photo_id TEXT REFERENCES photos(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_photos (
+ id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+ photo_id TEXT NOT NULL REFERENCES photos(id), UNIQUE(item_id,photo_id)
+);
+CREATE TABLE IF NOT EXISTS balances (
+ item_id INTEGER NOT NULL REFERENCES items(id), location_id INTEGER NOT NULL REFERENCES locations(id),
+ quantity INTEGER NOT NULL CHECK(quantity>=0), PRIMARY KEY(item_id,location_id)
+);
+CREATE TABLE IF NOT EXISTS assets (
+ id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+ tag TEXT NOT NULL COLLATE NOCASE UNIQUE, serial TEXT COLLATE NOCASE UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('available','in_use','maintenance','retired')),
+ location_id INTEGER REFERENCES locations(id), assignee TEXT NOT NULL DEFAULT '',
+ condition TEXT NOT NULL DEFAULT 'Não testado', due_date TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS loans (
+ id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+ quantity INTEGER NOT NULL CHECK(quantity>0), returned INTEGER NOT NULL DEFAULT 0 CHECK(returned>=0 AND returned<=quantity),
+ assignee TEXT NOT NULL, due_date TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS movements (
+ id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id), asset_id INTEGER REFERENCES assets(id),
+ kind TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+ source_id INTEGER REFERENCES locations(id), destination_id INTEGER REFERENCES locations(id),
+ actor TEXT NOT NULL, actor_name TEXT NOT NULL, assignee TEXT NOT NULL DEFAULT '',
+ reason TEXT NOT NULL, ticket_id INTEGER, created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS movements_no_update BEFORE UPDATE ON movements BEGIN SELECT RAISE(ABORT,'Histórico imutável'); END;
+CREATE TRIGGER IF NOT EXISTS movements_no_delete BEFORE DELETE ON movements BEGIN SELECT RAISE(ABORT,'Histórico imutável'); END;
+CREATE TABLE IF NOT EXISTS alerts (
+ id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+ severity TEXT NOT NULL CHECK(severity IN ('low','empty')), available INTEGER NOT NULL,
+ opened_at TEXT NOT NULL, resolved_at TEXT, acknowledged_by TEXT, acknowledged_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_open ON alerts(item_id) WHERE resolved_at IS NULL;
+CREATE TABLE IF NOT EXISTS deliveries (
+ id INTEGER PRIMARY KEY, alert_id INTEGER NOT NULL REFERENCES alerts(id), severity TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed','cancelled')),
+ attempts INTEGER NOT NULL DEFAULT 0, locked_at INTEGER, sent_at TEXT, error TEXT,
+ UNIQUE(alert_id,severity)
+);
+CREATE TABLE IF NOT EXISTS requests (
+ actor TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, status INTEGER NOT NULL,
+ response TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(actor,key)
+);
+CREATE TABLE IF NOT EXISTS audit (
+ id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL,
+ details TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS movement_item ON movements(item_id,id DESC);
+CREATE INDEX IF NOT EXISTS asset_item ON assets(item_id,state);
+CREATE INDEX IF NOT EXISTS loan_item ON loans(item_id);
+PRAGMA user_version=1;
+"""
+
+
+def connect(path):
+    connection = sqlite3.connect(path, timeout=15, isolation_level=None)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=15000")
+    return connection
+
+
+def init_db(path):
+    with closing(connect(path)) as connection:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, 1):
+            raise RuntimeError("Versão de banco incompatível; não inicializado.")
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.executescript(SCHEMA)
+        connection.execute(
+            "INSERT INTO locations(name,parent_id,usable,created_at) "
+            "SELECT 'Sala de TI',NULL,1,? WHERE NOT EXISTS (SELECT 1 FROM locations)",
+            (now(),),
+        )
+
+
+def db():
+    if "db" not in g:
+        g.db = connect(current_app.config["DATABASE"])
+    return g.db
+
+
+def close_db(_=None):
+    connection = g.pop("db", None)
+    if connection:
+        connection.close()
+
+
+@contextmanager
+def transaction(connection=None):
+    connection = connection or db()
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield connection
+        connection.execute("COMMIT")
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise

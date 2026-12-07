@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="inventory-api" content="/api"><meta name="inventory-csrf" content="">
+  <meta name="theme-color" content="#0b1c36">
+  <title>Inventário de TI · Casa Nova</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/liquid-glass.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <section id="auth" class="auth-wrap" hidden>
+    <div class="auth-card" data-liquid-glass data-lg-depth="12" data-lg-strength="34" data-lg-cab="1.6" data-lg-blur="14" data-lg-saturate="1.45" data-lg-brightness="1.05">
+      <div class="auth-brand"><img src="/static/mark.svg" alt="" width="36" height="36"><span>Casa Nova</span></div>
+      <h1 id="auth-title">Acessar inventário</h1>
+      <p id="auth-description" class="muted"></p>
+      <form id="auth-form">
+        <label id="name-label" hidden>Seu nome<input name="name" autocomplete="name" maxlength="120"></label>
+        <label>Usuário<input name="username" autocomplete="username" required minlength="3" maxlength="80"></label>
+        <label>Senha<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <label id="password-confirm-label" hidden>Confirme a senha<input name="password_confirm" type="password" autocomplete="new-password" maxlength="200"></label>
+        <p id="auth-error" class="error" role="alert"></p>
+        <button class="button primary full" type="submit" id="auth-submit">Entrar</button>
+      </form>
+      <p class="muted small" id="setup-note" hidden></p>
+    </div>
+  </section>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar" id="navigation">
+      <div class="brand" data-liquid-glass data-lg-depth="8" data-lg-strength="22" data-lg-cab="1.0" data-lg-blur="14" data-lg-saturate="1.45" data-lg-brightness="1.03"><img src="/static/mark.svg" alt="" width="34" height="34"><div><strong>Inventário de TI</strong><small>Casa Nova</small></div></div>
+      <div class="nav-dock" data-liquid-glass data-lg-depth="12" data-lg-strength="48" data-lg-cab="2.2" data-lg-blur="8" data-lg-saturate="1.8" data-lg-brightness="1.08">
+        <nav aria-label="Estoque">
+          <button data-view="dashboard" class="nav-item" title="Visão geral" aria-label="Visão geral"><span data-icon="dashboard"></span><span class="nav-label">Visão geral</span></button>
+          <button data-view="inventory" class="nav-item" title="Catálogo" aria-label="Catálogo"><span data-icon="box"></span><span class="nav-label">Catálogo</span></button>
+          <button data-view="movements" class="nav-item" title="Movimentações" aria-label="Movimentações"><span data-icon="activity"></span><span class="nav-label">Movimentações</span></button>
+          <button data-view="alerts" class="nav-item" title="Reposição" aria-label="Reposição"><span class="nav-icon-wrap"><span data-icon="bell"></span><span id="nav-alert-count" class="nav-count" hidden></span></span><span class="nav-label">Reposição</span></button>
+          <button data-view="locations" class="nav-item" title="Localizações" aria-label="Localizações"><span data-icon="location"></span><span class="nav-label">Localizações</span></button>
+        </nav>
+        <nav class="secondary-nav" aria-label="Administração">
+          <button data-view="settings" class="nav-item" title="Configurações" aria-label="Configurações"><span data-icon="settings"></span><span class="nav-label">Configurações</span></button>
+          <button data-view="users" id="users-nav" class="nav-item" title="Usuários e acessos" aria-label="Usuários e acessos" hidden><span data-icon="users"></span><span class="nav-label">Usuários</span></button>
+        </nav>
+      </div>
+    </aside>
+    <button id="menu-shade" class="menu-shade" aria-label="Fechar menu" hidden></button>
+    <main id="main" tabindex="-1">
+      <div class="mobile-brand"><img src="/static/mark.svg" alt="" width="28" height="28"><strong>Casa Nova</strong><span>Inventário de TI</span></div>
+      <header class="page-heading">
+        <div class="page-title-wrap">
+          <p id="user-greeting" class="user-greeting" hidden>Olá, <span id="user-name"></span>!</p>
+          <h1 id="page-title">Visão geral</h1>
+        </div>
+        <div class="heading-actions" id="heading-actions"></div>
+      </header>
+      <div id="view-content"><div class="loading" role="status">Carregando inventário…</div></div>
+    </main>
+    <nav class="mobile-nav" aria-label="Navegação no celular" data-liquid-glass data-lg-depth="12" data-lg-strength="48" data-lg-cab="2.2" data-lg-blur="8" data-lg-saturate="1.8" data-lg-brightness="1.08">
+      <button type="button" class="mobile-tab" data-view="dashboard" aria-label="Início"><span data-icon="dashboard"></span><span class="nav-label">Início</span></button>
+      <button type="button" class="mobile-tab" data-view="inventory" aria-label="Catálogo"><span data-icon="box"></span><span class="nav-label">Catálogo</span></button>
+      <button type="button" class="mobile-tab" data-view="alerts" aria-label="Reposição"><span class="mobile-tab-icon"><span data-icon="bell"></span><span id="mobile-alert-dot" class="mobile-alert-dot" hidden></span></span><span class="nav-label">Reposição</span></button>
+      <button type="button" class="mobile-tab" id="menu-toggle" aria-label="Abrir menu" aria-controls="navigation" aria-expanded="false"><span data-icon="menu"></span><span class="nav-label">Mais</span></button>
+    </nav>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title" data-liquid-glass data-lg-depth="10" data-lg-strength="28" data-lg-cab="1.2" data-lg-blur="16" data-lg-saturate="1.4" data-lg-brightness="1.04">
+    <div class="modal-head"><h2 id="modal-title"></h2><button type="button" class="icon-button close-modal" aria-label="Fechar janela"><span data-icon="close"></span></button></div>
+    <div id="modal-content"></div>
+  </dialog>
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
+  <div id="boot" class="boot"><img src="/static/mark.svg" width="42" height="42" alt=""><span>Abrindo inventário…</span></div>
+</body>
+</html>
