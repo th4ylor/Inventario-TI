@@ -1,123 +1,229 @@
-const { chromium } = require('playwright');
-const { strict: assert } = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const os = require('node:os');
+const { chromium: automacaoDoNavegador } = require('playwright');
+const verificar = require('node:assert/strict');
+const arquivos = require('node:fs');
+const caminhos = require('node:path');
+const criptografia = require('node:crypto');
 
+// Percorre os fluxos principais da interface em uma sessão local de QA.
 (async () => {
- const browser = await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless:true});
- const base = 'http://127.0.0.1:8792';
- const out = path.join(__dirname,'inventario-preview');
- fs.mkdirSync(out, {recursive:true});
- try {
-  const page = await browser.newPage({viewport:{width:1360,height:820},locale:'pt-BR',deviceScaleFactor:1});
-  page.setDefaultTimeout(9000);
-  const errors = [];
-  page.on('pageerror', error=>errors.push(error.message));
-  await page.goto(base);
-  await page.locator('#auth-form:visible').waitFor();
-  const setup = await page.locator('#auth-form').getAttribute('data-setup') === '1';
-  const user = 'qa-interface';
-  const password = 'exclusivo-ambiente-de-teste';
-  if (setup) await page.locator('#name-label input').fill('Equipe de teste');
-  await page.locator('[name=username]').fill(user);
-  await page.locator('[name=password]').fill(password);
-  if (setup) await page.locator('[name=password_confirm]').fill(password);
-  await page.locator('#auth-submit').click();
-  await page.getByRole('heading',{name:'Cadastro por foto'}).waitFor();
-  const session = (await (await page.request.get(base+'/api/session')).json());
-  const write = async (resource, data) => {
-   const resp=await page.request.post(base+'/api'+resource,{data,headers:{'X-CSRF-Token':session.csrf,'Idempotency-Key':crypto.randomUUID()}});
-   if(!resp.ok())throw Error(resource+' '+(await resp.text()));return resp.json();
-  };
-  const adminNav = async name => {
-   const hamburger=page.locator('#menu-toggle');
-   if(await hamburger.isVisible())await hamburger.click();
-   await page.locator('.sidebar').getByRole('button',{name}).click();
-  };
-  const close = async()=>{await page.getByRole('button',{name:'Fechar janela'}).click();};
-  const location=(await (await page.request.get(base+'/api/locations')).json()).locations[0].id;
-  const marker=crypto.randomBytes(3).toString('hex');
-  const device='Monitor de bancada '+marker;
-  await page.getByRole('button',{name:'Preencher manualmente'}).click();
-  await page.getByRole('button',{name:'Continuar'}).click();
-  assert.equal(await page.locator('[name=name]:visible').last().evaluate(e=>e.matches(':invalid')),true);
-  const form=page.locator('#item-form');
-  const sample=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=160;canvas.height=90;const ctx=canvas.getContext('2d');ctx.fillStyle='#5483b3';ctx.fillRect(0,0,160,90);return canvas.toDataURL().split(',')[1];}),'base64');
-  await form.locator('input[type=file]').setInputFiles({name:'imagem-teste.png',mimeType:'image/png',buffer:sample});
-  await form.getByText('Foto anexada.',{exact:true}).waitFor();
-  await form.getByLabel('Nome técnico').fill(device);
-  await form.getByLabel('Categoria',{exact:true}).fill('Monitores');
-  await form.getByLabel('Tipo de controle').selectOption('individual');
-  await form.getByText('Dados técnicos',{exact:true}).click();
-  await form.getByLabel('Modelo',{exact:true}).fill('Modelo de teste');
-  await form.getByRole('button',{name:'Continuar'}).click();
-  await form.getByLabel('Quantidade inicial').fill('1');
-  await form.getByLabel('Números de série').fill('QA-'+marker);
-  await form.getByLabel('Meta de reposição').fill('1');
-  await form.getByLabel('Conferi a identificação').check();
-  await form.getByRole('button',{name:'Voltar'}).click();
-  assert.equal(await form.getByLabel('Nome técnico').inputValue(),device);
-  await form.getByRole('button',{name:'Continuar'}).click();
-  await form.getByRole('button',{name:'Confirmar cadastro'}).click();
-  await page.getByRole('heading',{name:device,exact:true}).waitFor();
-  await page.getByRole('button',{name:'Ficha técnica'}).click();
-  await page.getByText('Modelo de teste',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Editar cadastro'}).click();
-  await page.getByRole('button',{name:'Continuar'}).click();
-  await page.getByRole('button',{name:'Salvar alterações'}).click();
-  await page.getByRole('heading',{name:device,exact:true}).waitFor();
-  await page.locator('[data-detail-tab=history]').click();
-  await page.getByText('Contagem inicial confirmada',{exact:true}).waitFor();
-  await close();
-  const bulk=await write('/items',{name:'Cabo de rede CAT6',sku:'CAT6-'+marker,category:'Rede',mode:'bulk',unit:'m',quantity:9,minimum:5,target:12,location_id:location});
-  await write('/items/'+bulk.id+'/movements',{kind:'loan',source_id:location,quantity:5,assignee:'Bancada de teste',reason:'Validação da interface'});
-  await page.reload();
-  await page.locator('.summary-card').first().waitFor();
-  await page.screenshot({path:path.join(out,'visao-geral.png')});
-  const assertFit=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'layout excede a largura');
-  await assertFit();
-  await page.locator('.summary-card[data-mode=pending]').click();
-  await page.getByText('Bancada de teste',{exact:true}).first().waitFor();
-  await page.getByRole('button',{name:'Histórico',exact:true}).click();
-  await page.getByText('Validação da interface',{exact:true}).first().waitFor();
-  await adminNav(/^Reposição/);
-  await page.getByText('8 m',{exact:true}).first().waitFor();
-  await page.getByRole('button',{name:'Registrar ciência'}).first().click();
-  await page.getByText(/Ciência registrada/).first().waitFor();
-  await adminNav('Inventário');
-  await page.getByRole('button',{name:'Filtros'}).click();
-  await page.locator('#category-filter').selectOption('Monitores');
-  await page.getByRole('button',{name:device,exact:true}).waitFor();
-  await page.locator('#inventory-search').fill('nao-existe-qa');
-  await page.getByRole('heading',{name:'Nenhum item encontrado'}).waitFor();
-  await adminNav('Configurações');
-  await page.getByText('Identificação por foto',{exact:true}).click();
-  assert.equal(await page.locator('.setting-row[open]').count(),1);
-  await adminNav('Localizações');await page.getByText('Sala de TI',{exact:true}).first().waitFor();
-  await adminNav('Usuários e acessos');await page.getByText(user,{exact:true}).waitFor();
-  await page.setViewportSize({width:390,height:844});
-  await adminNav('Visão geral');await page.getByRole('heading',{name:'Cadastro por foto'}).waitFor();await assertFit();
-  await page.screenshot({path:path.join(out,'visao-geral-celular.png')});
-  await adminNav('Inventário');await page.getByRole('button',{name:device,exact:true}).waitFor();await assertFit();
-  assert.equal(await page.locator('.sidebar').evaluate(e=>e.inert),true);
-  await page.getByRole('button',{name:device,exact:true}).click();await page.getByRole('button',{name:'Etiquetas QR'}).click();
-  await page.locator('.qr-label img').waitFor();await page.locator('.qr-label img').first().evaluate(e=>e.decode());await close();
-  await adminNav('Visão geral');
-  const chooser=page.waitForEvent('filechooser');
-  await page.getByRole('button',{name:'Usar uma foto'}).click();await chooser;
-  await close();
-  const viewer='consulta-'+marker;
-  await write('/users',{username:viewer,name:'Consulta de teste',password,role:'viewer'});
-  await page.locator('#menu-toggle').click();await page.getByRole('button',{name:'Sair',exact:true}).click();
-  await page.locator('[name=username]').fill(viewer);await page.locator('[name=password]').fill(password);await page.locator('#auth-submit').click();
-  await page.getByRole('heading',{name:'Consultar inventário'}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Usar uma foto'}).count(),0);
-  await page.getByRole('button',{name:'Abrir inventário'}).click();
-  await page.getByRole('button',{name:device,exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Cadastrar item',exact:true}).count(),0);
-  assert.deepEqual(errors,[]);
-  console.log('Interface validada em 1360×820 e 390×844. Cadastro com foto, abas, filtros, reposição, pendências, QR e consulta aprovados.');
- } finally { await browser.close(); }
-})().catch(error=>{ console.error(error);process.exitCode=1;});
+  const navegador = await automacaoDoNavegador.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true,
+  });
+  const enderecoBase = 'http://127.0.0.1:8792';
+  const diretorioDeCapturas = caminhos.join(__dirname, 'inventario-preview');
+  arquivos.mkdirSync(diretorioDeCapturas, { recursive: true });
+
+  try {
+    const pagina = await navegador.newPage({
+      viewport: { width: 1360, height: 820 },
+      locale: 'pt-BR',
+      deviceScaleFactor: 1,
+    });
+    pagina.setDefaultTimeout(9000);
+
+    const errosDaPagina = [];
+    pagina.on('pageerror', erro => errosDaPagina.push(erro.message));
+    await pagina.goto(enderecoBase);
+    await pagina.locator('#auth-form:visible').waitFor();
+
+    const primeiroAcesso = (await pagina.locator('#auth-form').getAttribute('data-setup')) === '1';
+    const nomeDeUsuario = 'qa-interface';
+    const senhaDeTeste = 'exclusivo-ambiente-de-teste';
+    if (primeiroAcesso) await pagina.locator('#name-label input').fill('Equipe de teste');
+    await pagina.locator('[name=username]').fill(nomeDeUsuario);
+    await pagina.locator('[name=password]').fill(senhaDeTeste);
+    if (primeiroAcesso) await pagina.locator('[name=password_confirm]').fill(senhaDeTeste);
+    await pagina.locator('#auth-submit').click();
+    await pagina.getByRole('heading', { name: 'Cadastro por foto' }).waitFor();
+
+    const sessao = await (await pagina.request.get(`${enderecoBase}/api/session`)).json();
+    const gravarNaApi = async (recurso, dados) => {
+      const resposta = await pagina.request.post(`${enderecoBase}/api${recurso}`, {
+        data: dados,
+        headers: {
+          'X-CSRF-Token': sessao.csrf,
+          'Idempotency-Key': criptografia.randomUUID(),
+        },
+      });
+      if (!resposta.ok()) throw Error(`${recurso} ${await resposta.text()}`);
+      return resposta.json();
+    };
+
+    const navegarParaAreaAdministrativa = async nomeDaArea => {
+      const botaoDoMenu = pagina.locator('#menu-toggle');
+      if (await botaoDoMenu.isVisible()) await botaoDoMenu.click();
+      await pagina.locator('.sidebar').getByRole('button', { name: nomeDaArea }).click();
+    };
+    const fecharJanela = async () => {
+      await pagina.getByRole('button', { name: 'Fechar janela' }).click();
+    };
+
+    const idDaLocalizacao = (await (await pagina.request.get(`${enderecoBase}/api/locations`)).json())
+      .locations[0].id;
+    const identificadorDeTeste = criptografia.randomBytes(3).toString('hex');
+    const nomeDoEquipamento = `Monitor de bancada ${identificadorDeTeste}`;
+
+    // Valida cadastro individual, envio de foto e preservação de dados entre etapas.
+    await pagina.getByRole('button', { name: 'Preencher manualmente' }).click();
+    await pagina.getByRole('button', { name: 'Continuar' }).click();
+    verificar.equal(
+      await pagina.locator('[name=name]:visible').last().evaluate(campo => campo.matches(':invalid')),
+      true,
+    );
+
+    const formularioDoItem = pagina.locator('#item-form');
+    const imagemDeTeste = Buffer.from(
+      await pagina.evaluate(() => {
+        const telaDeDesenho = document.createElement('canvas');
+        telaDeDesenho.width = 160;
+        telaDeDesenho.height = 90;
+        const contexto = telaDeDesenho.getContext('2d');
+        contexto.fillStyle = '#5483b3';
+        contexto.fillRect(0, 0, 160, 90);
+        return telaDeDesenho.toDataURL().split(',')[1];
+      }),
+      'base64',
+    );
+    await formularioDoItem.locator('input[type=file]').setInputFiles({
+      name: 'imagem-teste.png',
+      mimeType: 'image/png',
+      buffer: imagemDeTeste,
+    });
+    await formularioDoItem.getByText('Foto anexada.', { exact: true }).waitFor();
+    await formularioDoItem.getByLabel('Nome técnico').fill(nomeDoEquipamento);
+    await formularioDoItem.getByLabel('Categoria', { exact: true }).fill('Monitores');
+    await formularioDoItem.getByLabel('Tipo de controle').selectOption('individual');
+    await formularioDoItem.getByText('Dados técnicos', { exact: true }).click();
+    await formularioDoItem.getByLabel('Modelo', { exact: true }).fill('Modelo de teste');
+    await formularioDoItem.getByRole('button', { name: 'Continuar' }).click();
+    await formularioDoItem.getByLabel('Quantidade inicial').fill('1');
+    await formularioDoItem.getByLabel('Números de série').fill(`QA-${identificadorDeTeste}`);
+    await formularioDoItem.getByLabel('Meta de reposição').fill('1');
+    await formularioDoItem.getByLabel('Conferi a identificação').check();
+    await formularioDoItem.getByRole('button', { name: 'Voltar' }).click();
+    verificar.equal(await formularioDoItem.getByLabel('Nome técnico').inputValue(), nomeDoEquipamento);
+    await formularioDoItem.getByRole('button', { name: 'Continuar' }).click();
+    await formularioDoItem.getByRole('button', { name: 'Confirmar cadastro' }).click();
+
+    await pagina.getByRole('heading', { name: nomeDoEquipamento, exact: true }).waitFor();
+    await pagina.getByRole('button', { name: 'Ficha técnica' }).click();
+    await pagina.getByText('Modelo de teste', { exact: true }).waitFor();
+    await pagina.getByRole('button', { name: 'Editar cadastro' }).click();
+    await pagina.getByRole('button', { name: 'Continuar' }).click();
+    await pagina.getByRole('button', { name: 'Salvar alterações' }).click();
+    await pagina.getByRole('heading', { name: nomeDoEquipamento, exact: true }).waitFor();
+    await pagina.locator('[data-detail-tab=history]').click();
+    await pagina.getByText('Contagem inicial confirmada', { exact: true }).waitFor();
+    await fecharJanela();
+
+    // Cria empréstimo por API para conferir pendências, histórico e alertas.
+    const itemDeEstoque = await gravarNaApi('/items', {
+      name: 'Cabo de rede CAT6',
+      sku: `CAT6-${identificadorDeTeste}`,
+      category: 'Rede',
+      mode: 'bulk',
+      unit: 'm',
+      quantity: 9,
+      minimum: 5,
+      target: 12,
+      location_id: idDaLocalizacao,
+    });
+    await gravarNaApi(`/items/${itemDeEstoque.id}/movements`, {
+      kind: 'loan',
+      source_id: idDaLocalizacao,
+      quantity: 5,
+      assignee: 'Bancada de teste',
+      reason: 'Validação da interface',
+    });
+
+    await pagina.reload();
+    await pagina.locator('.summary-card').first().waitFor();
+    await pagina.screenshot({ path: caminhos.join(diretorioDeCapturas, 'visao-geral.png') });
+
+    const garantirQueCabeNaTela = async () => {
+      verificar.ok(
+        await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        'A interface excedeu a largura disponível.',
+      );
+    };
+    await garantirQueCabeNaTela();
+    await pagina.locator('.summary-card[data-mode=pending]').click();
+    await pagina.getByText('Bancada de teste', { exact: true }).first().waitFor();
+    await pagina.getByRole('button', { name: 'Histórico', exact: true }).click();
+    await pagina.getByText('Validação da interface', { exact: true }).first().waitFor();
+
+    await navegarParaAreaAdministrativa(/^Reposição/);
+    await pagina.getByText('8 m', { exact: true }).first().waitFor();
+    await pagina.getByRole('button', { name: 'Registrar ciência' }).first().click();
+    await pagina.getByText(/Ciência registrada/).first().waitFor();
+
+    await navegarParaAreaAdministrativa('Inventário');
+    await pagina.getByRole('button', { name: 'Filtros' }).click();
+    await pagina.locator('#category-filter').selectOption('Monitores');
+    await pagina.getByRole('button', { name: nomeDoEquipamento, exact: true }).waitFor();
+    await pagina.locator('#inventory-search').fill('nao-existe-qa');
+    await pagina.getByRole('heading', { name: 'Nenhum item encontrado' }).waitFor();
+
+    await navegarParaAreaAdministrativa('Configurações');
+    await pagina.getByText('Identificação por foto', { exact: true }).click();
+    verificar.equal(await pagina.locator('.setting-row[open]').count(), 1);
+    await navegarParaAreaAdministrativa('Localizações');
+    await pagina.getByText('Sala de TI', { exact: true }).first().waitFor();
+    await navegarParaAreaAdministrativa('Usuários e acessos');
+    await pagina.getByText(nomeDeUsuario, { exact: true }).waitFor();
+
+    // Confere navegação por teclado/tela menor, etiquetas QR e permissões de consulta.
+    await pagina.setViewportSize({ width: 390, height: 844 });
+    await navegarParaAreaAdministrativa('Visão geral');
+    await pagina.getByRole('heading', { name: 'Cadastro por foto' }).waitFor();
+    await garantirQueCabeNaTela();
+    await pagina.screenshot({
+      path: caminhos.join(diretorioDeCapturas, 'visao-geral-celular.png'),
+    });
+    await navegarParaAreaAdministrativa('Inventário');
+    await pagina.getByRole('button', { name: nomeDoEquipamento, exact: true }).waitFor();
+    await garantirQueCabeNaTela();
+    verificar.equal(await pagina.locator('.sidebar').evaluate(menu => menu.inert), true);
+
+    await pagina.getByRole('button', { name: nomeDoEquipamento, exact: true }).click();
+    await pagina.getByRole('button', { name: 'Etiquetas QR' }).click();
+    await pagina.locator('.qr-label img').waitFor();
+    await pagina.locator('.qr-label img').first().evaluate(imagem => imagem.decode());
+    await fecharJanela();
+
+    await navegarParaAreaAdministrativa('Visão geral');
+    const seletorDeArquivo = pagina.waitForEvent('filechooser');
+    await pagina.getByRole('button', { name: 'Usar uma foto' }).click();
+    await seletorDeArquivo;
+    await fecharJanela();
+
+    const nomeDoUsuarioDeConsulta = `consulta-${identificadorDeTeste}`;
+    await gravarNaApi('/users', {
+      username: nomeDoUsuarioDeConsulta,
+      name: 'Consulta de teste',
+      password: senhaDeTeste,
+      role: 'viewer',
+    });
+    await pagina.locator('#menu-toggle').click();
+    await pagina.getByRole('button', { name: 'Sair', exact: true }).click();
+    await pagina.locator('[name=username]').fill(nomeDoUsuarioDeConsulta);
+    await pagina.locator('[name=password]').fill(senhaDeTeste);
+    await pagina.locator('#auth-submit').click();
+    await pagina.getByRole('heading', { name: 'Consultar inventário' }).waitFor();
+    verificar.equal(await pagina.getByRole('button', { name: 'Usar uma foto' }).count(), 0);
+    await pagina.getByRole('button', { name: 'Abrir inventário' }).click();
+    await pagina.getByRole('button', { name: nomeDoEquipamento, exact: true }).waitFor();
+    verificar.equal(await pagina.getByRole('button', { name: 'Cadastrar item', exact: true }).count(), 0);
+    verificar.deepEqual(errosDaPagina, []);
+
+    console.log(
+      'Interface percorrida em 1360×820 e 390×844. Cadastro, abas, filtros, reposição, pendências, QR e consulta conferidos.',
+    );
+  } finally {
+    await navegador.close();
+  }
+})().catch(erro => {
+  console.error(erro);
+  process.exitCode = 1;
+});

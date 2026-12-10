@@ -1,7 +1,7 @@
 /**
- * Vanilla JS Liquid Glass SVG Displacement & Refraction Engine
- * Adapted from https://github.com/nikdelvin/liquid-glass
- * Uses same-document <svg><filter id="lg-filter-*"> for strict CSP compatibility (default-src 'self').
+ * Mecanismo em JavaScript puro para refração e deslocamento SVG do efeito de vidro.
+ * Adaptado de https://github.com/nikdelvin/liquid-glass
+ * Usa filtros SVG no próprio documento para compatibilidade com a política CSP.
  */
 'use strict';
 

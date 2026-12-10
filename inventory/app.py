@@ -10,332 +10,418 @@ import time
 import uuid
 import warnings
 from pathlib import Path
-from flask import Flask, g, jsonify, request, send_from_directory, send_file, session, Response
+from flask import (
+    Flask,
+    Response,
+    g,
+    jsonify,
+    request,
+    send_file,
+    send_from_directory,
+    session,
+)
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash
 from . import domain, vision, illustration
-from .db import db, init_db, close_db, now, transaction
-from .security import Problem, authenticate, require, mutate, audit, body, csrf, validate_csrf, create_user, login
+from .db import fechar_banco, obter_banco, inicializar_banco, agora_utc, transacao
+from .security import (
+    ErroDaAplicacao,
+    exigir_permissao,
+    iniciar_sessao,
+    ler_corpo_json,
+    obter_token_csrf,
+    proteger_mutacao,
+    registrar_auditoria,
+    autenticar_usuario,
+    criar_usuario,
+    validar_token_csrf,
+)
 
-ROOT = Path(__file__).resolve().parent.parent
+RAIZ_DO_PROJETO = Path(__file__).resolve().parent.parent
+ROTAS_PUBLICAS_DA_API = {
+    "/api/public-status",
+    "/api/auth/login",
+    "/api/auth/setup",
+}
 
 
-def create_app(overrides=None):
-    data_dir = Path(os.environ.get("DATA_DIR", ROOT / "data"))
-    settings = {"DATA_DIR": str(data_dir), "DATABASE": str(data_dir / "inventory.sqlite3"),
-        "PHOTO_DIR": str(data_dir / "photos"), "APP_ENV": os.environ.get("APP_ENV", "development"),
-        "SECRET_KEY": os.environ.get("SECRET_KEY", ""), "MAX_CONTENT_LENGTH": 12 * 1024 * 1024,
-        "SESSION_COOKIE_NAME": "inventory_session", "SESSION_COOKIE_HTTPONLY": True,
-        "SESSION_COOKIE_SAMESITE": "Lax", "SESSION_COOKIE_SECURE": os.environ.get("APP_ENV") == "production",
-        "TRUSTED_HOSTS": os.environ.get("TRUSTED_HOSTS", "localhost,127.0.0.1,[::1]").split(","),
+def create_app(configuracoes_sobrescritas=None):
+    """Cria a aplicação Flask e configura suas rotas, segurança e banco de dados."""
+    diretorio_de_dados = Path(os.environ.get("DATA_DIR", RAIZ_DO_PROJETO / "data"))
+    configuracao = {
+        "DATA_DIR": str(diretorio_de_dados),
+        "DATABASE": str(diretorio_de_dados / "inventory.sqlite3"),
+        "PHOTO_DIR": str(diretorio_de_dados / "photos"),
+        "APP_ENV": os.environ.get("APP_ENV", "development"),
+        "SECRET_KEY": os.environ.get("SECRET_KEY", ""),
+        "MAX_CONTENT_LENGTH": 12 * 1024 * 1024,
+        "SESSION_COOKIE_NAME": "inventory_session",
+        "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_COOKIE_SECURE": os.environ.get("APP_ENV") == "production",
+        "TRUSTED_HOSTS": os.environ.get(
+            "TRUSTED_HOSTS", "localhost,127.0.0.1,[::1]"
+        ).split(","),
         "INTEGRATION_ENABLED": os.environ.get("INTEGRATION_ENABLED") == "1",
         "INTEGRATION_ONLY": os.environ.get("INTEGRATION_ONLY") == "1",
         "INTEGRATION_SHARED_KEY": os.environ.get("INTEGRATION_SHARED_KEY", ""),
         "PUBLIC_URL": os.environ.get("PUBLIC_URL", "http://127.0.0.1:8790"),
-        "ERP_PUBLIC_URL": os.environ.get("ERP_PUBLIC_URL", "https://app.casanova.imb.br/inventario_ti"),
-        "GROQ_API_KEY": os.getenv("GROQ_API_KEY", ""), "GROQ_MODEL": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
-        "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""), "OPENAI_MODEL": os.environ.get("OPENAI_MODEL", "gpt-5.4-mini"),
-        "SMTP_HOST": os.environ.get("SMTP_HOST", ""), "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
-        "SMTP_SECURITY": os.environ.get("SMTP_SECURITY", "starttls"), "SMTP_USER": os.environ.get("SMTP_USER", ""),
-        "SMTP_PASSWORD": os.environ.get("SMTP_PASSWORD", ""), "ALERT_FROM": os.environ.get("ALERT_FROM", ""),
-        "ALERT_TO": os.environ.get("ALERT_TO", "")}
-    settings.update(overrides or {})
-    if settings["APP_ENV"] == "production":
-        settings["SESSION_COOKIE_SECURE"] = True
-    if settings["APP_ENV"] == "production" and len(settings["SECRET_KEY"]) < 32:
+        "ERP_PUBLIC_URL": os.environ.get(
+            "ERP_PUBLIC_URL", "https://app.casanova.imb.br/inventario_ti"
+        ),
+        "GROQ_API_KEY": os.getenv("GROQ_API_KEY", ""),
+        "GROQ_MODEL": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""),
+        "OPENAI_MODEL": os.environ.get("OPENAI_MODEL", "gpt-5.4-mini"),
+        "PHOTO_CUTOUT_MODEL": os.environ.get(
+            "PHOTO_CUTOUT_MODEL", "isnet-general-use"
+        ),
+        "SMTP_HOST": os.environ.get("SMTP_HOST", ""),
+        "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
+        "SMTP_SECURITY": os.environ.get("SMTP_SECURITY", "starttls"),
+        "SMTP_USER": os.environ.get("SMTP_USER", ""),
+        "SMTP_PASSWORD": os.environ.get("SMTP_PASSWORD", ""),
+        "ALERT_FROM": os.environ.get("ALERT_FROM", ""),
+        "ALERT_TO": os.environ.get("ALERT_TO", ""),
+    }
+    configuracao.update(configuracoes_sobrescritas or {})
+    if configuracao["APP_ENV"] == "production":
+        configuracao["SESSION_COOKIE_SECURE"] = True
+    if configuracao["APP_ENV"] == "production" and len(configuracao["SECRET_KEY"]) < 32:
         raise RuntimeError("Produção exige SECRET_KEY aleatória com pelo menos 32 caracteres.")
-    if settings["INTEGRATION_ONLY"] and not settings["INTEGRATION_ENABLED"]:
+    if configuracao["INTEGRATION_ONLY"] and not configuracao["INTEGRATION_ENABLED"]:
         raise RuntimeError("INTEGRATION_ONLY exige INTEGRATION_ENABLED.")
-    if settings["INTEGRATION_ENABLED"] and len(settings["INTEGRATION_SHARED_KEY"]) < 32:
+    if configuracao["INTEGRATION_ENABLED"] and len(configuracao["INTEGRATION_SHARED_KEY"]) < 32:
         raise RuntimeError("Integração exige chave compartilhada com pelo menos 32 caracteres.")
-    Path(settings["DATA_DIR"]).mkdir(parents=True, exist_ok=True)
-    Path(settings["PHOTO_DIR"]).mkdir(parents=True, exist_ok=True)
-    if not settings["SECRET_KEY"]:
-        keyfile = Path(settings["DATA_DIR"]) / "session.key"
-        if not keyfile.exists():
+    Path(configuracao["DATA_DIR"]).mkdir(parents=True, exist_ok=True)
+    Path(configuracao["PHOTO_DIR"]).mkdir(parents=True, exist_ok=True)
+    if not configuracao["SECRET_KEY"]:
+        arquivo_da_chave = Path(configuracao["DATA_DIR"]) / "session.key"
+        if not arquivo_da_chave.exists():
             try:
-                with keyfile.open("x", encoding="ascii") as output:
-                    output.write(secrets.token_hex(48))
+                with arquivo_da_chave.open("x", encoding="ascii") as arquivo_de_saida:
+                    arquivo_de_saida.write(secrets.token_hex(48))
             except FileExistsError:
                 pass
-        settings["SECRET_KEY"] = keyfile.read_text(encoding="ascii").strip()
-    settings["DUMMY_PASSWORD_HASH"] = generate_password_hash(secrets.token_urlsafe(32))
-    app = Flask(__name__, static_folder=str(ROOT / "web"), static_url_path="/static")
-    app.config.update(settings)
-    init_db(app.config["DATABASE"])
-    app.teardown_appcontext(close_db)
+        configuracao["SECRET_KEY"] = arquivo_da_chave.read_text(encoding="ascii").strip()
+    configuracao["DUMMY_PASSWORD_HASH"] = generate_password_hash(secrets.token_urlsafe(32))
+    aplicacao = Flask(__name__, static_folder=str(RAIZ_DO_PROJETO / "web"), static_url_path="/static")
+    aplicacao.config.update(configuracao)
+    inicializar_banco(aplicacao.config["DATABASE"])
+    aplicacao.teardown_appcontext(fechar_banco)
 
-    @app.before_request
-    def authorize():
-        if request.path.startswith("/api/") and request.path not in ("/api/public-status", "/api/auth/login", "/api/auth/setup"):
-            authenticate()
-            require("read")
+    @aplicacao.before_request
+    def autorizar_solicitacao():
+        eh_solicitacao_da_api = request.path.startswith("/api/")
+        eh_rota_publica = request.path in ROTAS_PUBLICAS_DA_API
+        if eh_solicitacao_da_api and not eh_rota_publica:
+            autenticar_usuario()
+            exigir_permissao("read")
 
-    @app.after_request
-    def headers(response):
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
-        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
-        response.headers["Cache-Control"] = "no-store" if not request.path.startswith("/static/") else "no-cache"
-        return response
+    @aplicacao.after_request
+    def definir_cabecalhos_http(resposta):
+        resposta.headers["X-Content-Type-Options"] = "nosniff"
+        resposta.headers["Referrer-Policy"] = "same-origin"
+        resposta.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+        resposta.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        resposta.headers["Cache-Control"] = "no-store" if not request.path.startswith("/static/") else "no-cache"
+        return resposta
 
-    @app.errorhandler(Problem)
-    def problem(error):
-        return jsonify(error=error.message), error.status
+    @aplicacao.errorhandler(ErroDaAplicacao)
+    def responder_erro_da_aplicacao(erro):
+        return jsonify(error=erro.mensagem), erro.codigo_http
 
-    @app.errorhandler(sqlite3.IntegrityError)
-    def duplicate(error):
+    @aplicacao.errorhandler(sqlite3.IntegrityError)
+    def responder_conflito_integridade(erro):
         return jsonify(error="Código, número de série ou nome já cadastrado; confira os dados."), 409
 
-    @app.errorhandler(Exception)
-    def unknown(error):
-        if isinstance(error, HTTPException):
-            return jsonify(error="Requisição inválida ou recurso não encontrado."), error.code
-        app.logger.error("Falha de operação: %s", type(error).__name__)
+    @aplicacao.errorhandler(Exception)
+    def tratar_erro_nao_previsto(erro):
+        if isinstance(erro, HTTPException):
+            return jsonify(error="Requisição inválida ou recurso não encontrado."), erro.code
+        aplicacao.logger.error("Falha de operação: %s", type(erro).__name__)
         return jsonify(error="Não foi possível concluir a operação. Tente novamente."), 500
 
-    @app.get("/")
-    def home():
-        return send_from_directory(ROOT / "web", "index.html")
+    @aplicacao.get("/")
+    def mostrar_pagina_inicial():
+        return send_from_directory(RAIZ_DO_PROJETO / "web", "index.html")
 
-    @app.get("/health")
-    def health():
-        db().execute("SELECT 1")
+    @aplicacao.get("/health")
+    def verificar_status_servidor():
+        obter_banco().execute("SELECT 1")
         return {"status": "ok"}
 
-    @app.get("/api/public-status")
-    def public_status():
-        setup_allowed = app.config["APP_ENV"] == "development" and request.remote_addr in ("127.0.0.1", "::1") and not app.config["INTEGRATION_ONLY"]
-        return {"setup_required": setup_allowed and not db().execute("SELECT 1 FROM users LIMIT 1").fetchone(), "csrf": csrf(), "integration_only": app.config["INTEGRATION_ONLY"]}
+    @aplicacao.get("/api/public-status")
+    def consultar_status_publico():
+        configuracao_permitida = aplicacao.config["APP_ENV"] == "development" and request.remote_addr in ("127.0.0.1", "::1") and not aplicacao.config["INTEGRATION_ONLY"]
+        return {"setup_required": configuracao_permitida and not obter_banco().execute("SELECT 1 FROM users LIMIT 1").fetchone(), "csrf": obter_token_csrf(), "integration_only": aplicacao.config["INTEGRATION_ONLY"]}
 
-    @app.post("/api/auth/setup")
-    def setup():
-        validate_csrf()
-        if app.config["APP_ENV"] != "development" or request.remote_addr not in ("127.0.0.1", "::1") or app.config["INTEGRATION_ONLY"]:
-            raise Problem("Primeiro acesso disponível somente no computador local em desenvolvimento.", 403)
-        data = body()
-        with transaction():
-            if db().execute("SELECT 1 FROM users LIMIT 1").fetchone():
-                raise Problem("O administrador já foi configurado.", 409)
-            create_user(data.get("username"), data.get("name"), data.get("password"))
-        login(data)
-        return {"message": "Administrador criado.", "csrf": csrf()}, 201
+    @aplicacao.post("/api/auth/setup")
+    def configurar_acesso_inicial():
+        validar_token_csrf()
+        if aplicacao.config["APP_ENV"] != "development" or request.remote_addr not in ("127.0.0.1", "::1") or aplicacao.config["INTEGRATION_ONLY"]:
+            raise ErroDaAplicacao("Primeiro acesso disponível somente no computador local em desenvolvimento.", 403)
+        dados = ler_corpo_json()
+        with transacao():
+            if obter_banco().execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                raise ErroDaAplicacao("O administrador já foi configurado.", 409)
+            criar_usuario(dados.get("username"), dados.get("name"), dados.get("password"))
+        iniciar_sessao(dados)
+        return {"message": "Administrador criado.", "csrf": obter_token_csrf()}, 201
 
-    @app.post("/api/auth/login")
-    def sign_in():
-        if app.config["INTEGRATION_ONLY"]:
-            raise Problem("Entre pelo Casa Nova.", 403)
-        login(body())
-        return {"message": "Acesso autorizado.", "csrf": csrf()}
+    @aplicacao.post("/api/auth/login")
+    def iniciar_acesso():
+        if aplicacao.config["INTEGRATION_ONLY"]:
+            raise ErroDaAplicacao("Entre pelo Casa Nova.", 403)
+        iniciar_sessao(ler_corpo_json())
+        return {"message": "Acesso autorizado.", "csrf": obter_token_csrf()}
 
-    @app.post("/api/auth/logout")
-    def logout():
-        token = session.get("sid", "")
-        db().execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
+    @aplicacao.post("/api/auth/logout")
+    def encerrar_acesso():
+        token_de_sessao = session.get("sid", "")
+        obter_banco().execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(token_de_sessao.encode()).hexdigest(),))
         session.clear()
         return {"message": "Sessão encerrada."}
 
-    @app.get("/api/session")
-    def whoami():
-        return {"user": g.actor, "csrf": csrf() if g.actor["source"] == "local" else None,
-                "features": {"gallery": True, "vision": bool(app.config["GROQ_API_KEY"] or app.config["OPENAI_API_KEY"]), "illustration": bool(app.config["GROQ_API_KEY"] or app.config["OPENAI_API_KEY"]), "email": bool(app.config["SMTP_HOST"] and app.config["ALERT_FROM"] and app.config["ALERT_TO"]), "integration": app.config["INTEGRATION_ENABLED"]},
+    @aplicacao.get("/api/session")
+    def consultar_usuario_atual():
+        return {"user": g.actor, "csrf": obter_token_csrf() if g.actor["source"] == "local" else None,
+                "features": {"gallery": True, "vision": bool(aplicacao.config["GROQ_API_KEY"] or aplicacao.config["OPENAI_API_KEY"]), "illustration": illustration.recorte_automatico_disponivel(), "email": bool(aplicacao.config["SMTP_HOST"] and aplicacao.config["ALERT_FROM"] and aplicacao.config["ALERT_TO"]), "integration": aplicacao.config["INTEGRATION_ENABLED"]},
                 "ticket_url": "/chamado_claude/ti?id_chamado=" if g.actor["source"] == "erp" else None}
 
-    @app.get("/api/locations")
-    def get_locations():
-        return {"locations": domain.locations()}
+    @aplicacao.get("/api/locations")
+    def listar_localizacoes_api():
+        return {"locations": domain.listar_localizacoes()}
 
-    @app.post("/api/locations")
-    @mutate("write")
-    def add_location():
-        data = body()
-        name = domain.text(data, "name", 100, True)
-        parent = domain.location(data["parent_id"]) if data.get("parent_id") is not None else None
-        usable = data.get("usable", True)
-        if not isinstance(usable, bool):
-            raise Problem("Disponibilidade da localização inválida.")
-        if usable and parent and not db().execute("SELECT usable FROM locations WHERE id=?", (parent,)).fetchone()[0]:
-            usable = False
-        location_id = db().execute("INSERT INTO locations(name,parent_id,usable,created_at) VALUES(?,?,?,?)", (name, parent, int(usable), now())).lastrowid
-        audit("location_created", location_id, {"name": name, "usable": usable})
-        return {"id": location_id, "message": "Localização cadastrada."}, 201
+    @aplicacao.post("/api/locations")
+    @proteger_mutacao("write")
+    def criar_localizacao_api():
+        dados = ler_corpo_json()
+        nome = domain.ler_texto(dados, "name", 100, True)
+        localizacao_pai = (
+            domain.validar_localizacao(dados["parent_id"])
+            if dados.get("parent_id") is not None
+            else None
+        )
+        disponivel = dados.get("usable", True)
+        if not isinstance(disponivel, bool):
+            raise ErroDaAplicacao("Disponibilidade da localização inválida.")
+        if disponivel and localizacao_pai and not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (localizacao_pai,)).fetchone()[0]:
+            disponivel = False
+        id_da_localizacao = obter_banco().execute("INSERT INTO locations(name,parent_id,usable,created_at) VALUES(?,?,?,?)", (nome, localizacao_pai, int(disponivel), agora_utc())).lastrowid
+        registrar_auditoria("location_created", id_da_localizacao, {"name": nome, "usable": disponivel})
+        return {"id": id_da_localizacao, "message": "Localização cadastrada."}, 201
 
-    @app.get("/api/items")
-    def get_items():
-        query, category = request.args.get("q", "")[:200], request.args.get("category", "")[:80]
-        records = domain.item_rows(query, category, request.args.get("low") == "1")
-        page = max(1, min(request.args.get("page", 1, type=int), 100000))
-        return {"items": records[(page-1)*100:page*100], "total": len(records), "page": page, "pages": max(1, (len(records)+99)//100)}
+    @aplicacao.get("/api/items")
+    def listar_itens_api():
+        consulta, categoria = request.args.get("q", "")[:200], request.args.get("category", "")[:80]
+        itens = domain.listar_itens(consulta, categoria, request.args.get("low") == "1")
+        pagina = max(1, min(request.args.get("page", 1, type=int), 100000))
+        return {"items": itens[(pagina-1)*100:pagina*100], "total": len(itens), "page": pagina, "pages": max(1, (len(itens)+99)//100)}
 
-    @app.get("/api/items/<int:item_id>")
-    def item_detail(item_id):
-        domain.item_or_404(item_id)
-        item = next(row for row in domain.item_rows() if row["id"] == item_id)
-        return {"item": item, "photo_ids": domain.gallery(item), "assets": [dict(row) for row in db().execute("SELECT * FROM assets WHERE item_id=? ORDER BY state,tag", (item_id,))],
-                "balances": [dict(row) for row in db().execute("SELECT b.*,l.name,l.usable FROM balances b JOIN locations l ON l.id=b.location_id WHERE item_id=?", (item_id,))],
-                "loans": [dict(row) for row in db().execute("SELECT * FROM loans WHERE item_id=? AND quantity>returned ORDER BY id DESC", (item_id,))], "movements": domain.movements(item_id, 40)}
+    @aplicacao.get("/api/items/<int:item_id>")
+    def detalhar_item(item_id):
+        domain.buscar_item_ou_erro(item_id)
+        item = next(row for row in domain.listar_itens() if row["id"] == item_id)
+        return {"item": item, "photo_ids": domain.listar_fotos(item), "assets": [dict(row) for row in obter_banco().execute("SELECT * FROM assets WHERE item_id=? ORDER BY state,tag", (item_id,))],
+                "balances": [dict(row) for row in obter_banco().execute("SELECT b.*,l.name,l.usable FROM balances b JOIN locations l ON l.id=b.location_id WHERE item_id=?", (item_id,))],
+                "loans": [dict(row) for row in obter_banco().execute("SELECT * FROM loans WHERE item_id=? AND quantity>returned ORDER BY id DESC", (item_id,))], "movements": domain.listar_movimentacoes(item_id, 40)}
 
-    @app.post("/api/items")
-    @mutate("write")
-    def add_item():
-        return domain.create_item(body())
+    @aplicacao.post("/api/items")
+    @proteger_mutacao("write")
+    def criar_item_api():
+        return domain.cadastrar_item(ler_corpo_json())
 
-    @app.patch("/api/items/<int:item_id>")
-    @mutate("write")
-    def patch_item(item_id):
-        return domain.update_item(item_id, body())
+    @aplicacao.patch("/api/items/<int:item_id>")
+    @proteger_mutacao("write")
+    def atualizar_item_api(item_id):
+        return domain.atualizar_item(item_id, ler_corpo_json())
 
-    @app.post("/api/items/<int:item_id>/movements")
-    @mutate("move")
-    def move_item(item_id):
-        return domain.move(item_id, body())
+    @aplicacao.post("/api/items/<int:item_id>/movements")
+    @proteger_mutacao("move")
+    def movimentar_item_api(item_id):
+        return domain.movimentar_item(item_id, ler_corpo_json())
 
-    @app.get("/api/movements")
-    def get_movements():
+    @aplicacao.get("/api/movements")
+    def listar_movimentacoes_api():
         if request.args.get("view") == "pending":
-            return {"deliveries": domain.pending_deliveries()}
-        return {"movements": domain.movements(limit=300)}
+            return {"deliveries": domain.listar_devolucoes_pendentes()}
+        return {"movements": domain.listar_movimentacoes(limite=300)}
 
-    @app.get("/api/lookup")
-    def lookup():
-        code = request.args.get("code", "").strip()[:180]
-        asset = db().execute("SELECT id,item_id FROM assets WHERE tag=? COLLATE NOCASE OR serial=? COLLATE NOCASE", (code, code)).fetchone()
-        if asset:
-            return {"item_id": asset["item_id"], "asset_id": asset["id"]}
-        item = db().execute("SELECT id FROM items WHERE sku=?", (code,)).fetchone()
+    @aplicacao.get("/api/lookup")
+    def localizar_item_por_codigo():
+        codigo = request.args.get("code", "").strip()[:180]
+        patrimonio = obter_banco().execute("SELECT id,item_id FROM assets WHERE tag=? COLLATE NOCASE OR serial=? COLLATE NOCASE", (codigo, codigo)).fetchone()
+        if patrimonio:
+            return {"item_id": patrimonio["item_id"], "asset_id": patrimonio["id"]}
+        item = obter_banco().execute("SELECT id FROM items WHERE sku=?", (codigo,)).fetchone()
         if not item:
-            raise Problem("Código não encontrado. Confira o patrimônio, série ou código do item.", 404)
+            raise ErroDaAplicacao("Código não encontrado. Confira o patrimônio, série ou código do item.", 404)
         return {"item_id": item["id"]}
 
-    @app.get("/api/alerts")
-    def get_alerts():
-        return {"alerts": [dict(row) for row in db().execute("SELECT a.*,i.name,i.sku,i.unit,i.minimum,i.target,MAX(0,i.target-a.available) replenish FROM alerts a JOIN items i ON i.id=a.item_id WHERE a.resolved_at IS NULL ORDER BY a.available,a.opened_at")],
-                "email_pending": db().execute("SELECT COUNT(*) FROM deliveries WHERE status IN ('pending','failed')").fetchone()[0]}
+    @aplicacao.get("/api/alerts")
+    def listar_alertas_api():
+        return {"alerts": [dict(row) for row in obter_banco().execute("SELECT a.*,i.name,i.sku,i.unit,i.minimum,i.target,MAX(0,i.target-a.available) replenish FROM alerts a JOIN items i ON i.id=a.item_id WHERE a.resolved_at IS NULL ORDER BY a.available,a.opened_at")],
+                "email_pending": obter_banco().execute("SELECT COUNT(*) FROM deliveries WHERE status IN ('pending','failed')").fetchone()[0]}
 
-    @app.post("/api/alerts/<int:alert_id>/acknowledge")
-    @mutate("move")
-    def acknowledge(alert_id):
-        if not db().execute("UPDATE alerts SET acknowledged_by=?,acknowledged_at=? WHERE id=? AND resolved_at IS NULL", (g.actor["id"], now(), alert_id)).rowcount:
-            raise Problem("Alerta não encontrado ou já resolvido.", 404)
-        audit("alert_acknowledged", alert_id)
+    @aplicacao.post("/api/alerts/<int:alert_id>/acknowledge")
+    @proteger_mutacao("move")
+    def registrar_ciencia_do_alerta(alert_id):
+        if not obter_banco().execute("UPDATE alerts SET acknowledged_by=?,acknowledged_at=? WHERE id=? AND resolved_at IS NULL", (g.actor["id"], agora_utc(), alert_id)).rowcount:
+            raise ErroDaAplicacao("Alerta não encontrado ou já resolvido.", 404)
+        registrar_auditoria("alert_acknowledged", alert_id)
         return {"message": "Ciência registrada. O alerta será resolvido após a reposição."}
 
-    @app.get("/api/summary")
-    def summary():
-        rows = domain.item_rows()
-        return {"catalog_count": len(rows),
-                "available_by_unit": {unit: sum(row["available"] for row in rows if row["unit"] == unit) for unit in set(row["unit"] for row in rows)},
-                "assigned_by_unit": {unit: sum(row["assigned"] for row in rows if row["unit"] == unit) for unit in set(row["unit"] for row in rows)},
-                "maintenance": sum(row["maintenance"] for row in rows),
-                "available_items": sum(row["available"] > 0 for row in rows),
-                "active_loans": db().execute("SELECT COUNT(*) FROM loans WHERE quantity>returned").fetchone()[0] + db().execute("SELECT COUNT(*) FROM assets WHERE state='in_use'").fetchone()[0],
-                "low_count": sum(row["low"] for row in rows), "empty_count": sum(row["available"] == 0 for row in rows),
-                "recent": domain.movements(limit=6), "categories": sorted(set(row["category"] for row in rows)),
-                "overdue": db().execute("SELECT COUNT(*) FROM loans WHERE quantity>returned AND due_date<date('now','-3 hours')").fetchone()[0] + db().execute("SELECT COUNT(*) FROM assets WHERE state='in_use' AND due_date<date('now','-3 hours')").fetchone()[0]}
+    @aplicacao.get("/api/summary")
+    def obter_resumo_do_estoque():
+        linhas_do_resumo = obter_banco().execute("""
+            WITH balance_totals AS (
+                SELECT b.item_id, SUM(b.quantity) stored,
+                       SUM(CASE WHEN l.usable=1 THEN b.quantity ELSE 0 END) available
+                FROM balances b JOIN locations l ON l.id=b.location_id GROUP BY b.item_id
+            ), asset_totals AS (
+                SELECT a.item_id,
+                       SUM(CASE WHEN a.state='available' AND l.usable=1 THEN 1 ELSE 0 END) available,
+                       SUM(CASE WHEN a.state='in_use' THEN 1 ELSE 0 END) assigned,
+                       SUM(CASE WHEN a.state='maintenance' THEN 1 ELSE 0 END) maintenance,
+                       SUM(CASE WHEN a.state='in_use' AND a.due_date<date('now','-3 hours') THEN 1 ELSE 0 END) overdue
+                FROM assets a LEFT JOIN locations l ON l.id=a.location_id GROUP BY a.item_id
+            ), loan_totals AS (
+                SELECT item_id, SUM(quantity-returned) assigned,
+                       SUM(CASE WHEN quantity>returned THEN 1 ELSE 0 END) active,
+                       SUM(CASE WHEN quantity>returned AND due_date<date('now','-3 hours') THEN 1 ELSE 0 END) overdue
+                FROM loans GROUP BY item_id
+            ), item_totals AS (
+                SELECT i.id, i.unit, i.minimum,
+                       CASE WHEN i.mode='bulk' THEN COALESCE(b.available,0) ELSE COALESCE(a.available,0) END available,
+                       CASE WHEN i.mode='bulk' THEN COALESCE(ln.assigned,0) ELSE COALESCE(a.assigned,0) END assigned,
+                       COALESCE(a.maintenance,0) maintenance,
+                       COALESCE(ln.active,0)+COALESCE(a.assigned,0) active_loans,
+                       COALESCE(ln.overdue,0)+COALESCE(a.overdue,0) overdue
+                FROM items i LEFT JOIN balance_totals b ON b.item_id=i.id
+                LEFT JOIN asset_totals a ON a.item_id=i.id LEFT JOIN loan_totals ln ON ln.item_id=i.id
+            )
+            SELECT unit, COUNT(*) catalog_count, SUM(available) available,
+                   SUM(assigned) assigned, SUM(maintenance) maintenance,
+                   SUM(available>0) available_items, SUM(active_loans) active_loans,
+                   SUM(available<=minimum) low_count, SUM(available=0) empty_count,
+                   SUM(overdue) overdue
+            FROM item_totals GROUP BY unit
+        """).fetchall()
+        return {"catalog_count": sum(linha["catalog_count"] for linha in linhas_do_resumo),
+                "available_by_unit": {linha["unit"]: linha["available"] for linha in linhas_do_resumo},
+                "assigned_by_unit": {linha["unit"]: linha["assigned"] for linha in linhas_do_resumo},
+                "maintenance": sum(linha["maintenance"] for linha in linhas_do_resumo),
+                "available_items": sum(linha["available_items"] for linha in linhas_do_resumo),
+                "active_loans": sum(linha["active_loans"] for linha in linhas_do_resumo),
+                "low_count": sum(linha["low_count"] for linha in linhas_do_resumo),
+                "empty_count": sum(linha["empty_count"] for linha in linhas_do_resumo),
+                "recent": domain.listar_movimentacoes(limite=6),
+                "categories": [linha[0] for linha in obter_banco().execute("SELECT DISTINCT category FROM items ORDER BY category COLLATE NOCASE")],
+                "overdue": sum(linha["overdue"] for linha in linhas_do_resumo)}
 
-    @app.post("/api/photos")
-    @mutate("write")
-    def upload_photo():
-        raw = body().get("data_url", "")
-        if not isinstance(raw, str) or not raw.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) or len(raw) > 11_200_000:
-            raise Problem("Envie uma imagem JPEG, PNG ou WebP de até 8 MB.")
+    @aplicacao.post("/api/photos")
+    @proteger_mutacao("write")
+    def armazenar_foto():
+        dados_codificados = ler_corpo_json().get("data_url", "")
+        if not isinstance(dados_codificados, str) or not dados_codificados.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) or len(dados_codificados) > 11_200_000:
+            raise ErroDaAplicacao("Envie uma imagem JPEG, PNG ou WebP de até 8 MB.")
         try:
-            payload = base64.b64decode(raw.split(",", 1)[1], validate=True)
-            if len(payload) > 8 * 1024 * 1024:
+            bytes_da_foto = base64.b64decode(dados_codificados.split(",", 1)[1], validate=True)
+            if len(bytes_da_foto) > 8 * 1024 * 1024:
                 raise ValueError()
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(io.BytesIO(payload)) as original:
-                    if original.width * original.height > 20_000_000 or original.format not in ("JPEG", "PNG", "WEBP"):
+                with Image.open(io.BytesIO(bytes_da_foto)) as imagem_original:
+                    if imagem_original.width * imagem_original.height > 20_000_000 or imagem_original.format not in ("JPEG", "PNG", "WEBP"):
                         raise ValueError()
-                    image = ImageOps.exif_transpose(original).convert("RGB")
-                    image.thumbnail((2400, 2400))
-                    clean = io.BytesIO()
-                    image.save(clean, format="JPEG", quality=90)
+                    imagem = ImageOps.exif_transpose(imagem_original).convert("RGB")
+                    imagem.thumbnail((2400, 2400))
+                    imagem_processada = io.BytesIO()
+                    imagem.save(imagem_processada, format="JPEG", quality=90)
         except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-            raise Problem("Imagem inválida, muito grande ou não suportada.")
-        photo_id = uuid.uuid4().hex
-        filename = photo_id + ".jpg"
-        (Path(app.config["PHOTO_DIR"]) / filename).write_bytes(clean.getvalue())
-        db().execute("INSERT INTO photos VALUES(?,?,?,?)", (photo_id, filename, g.actor["id"], now()))
-        audit("photo_uploaded", photo_id)
-        return {"id": photo_id}, 201
+            raise ErroDaAplicacao("Imagem inválida, muito grande ou não suportada.")
+        id_da_foto = uuid.uuid4().hex
+        nome_do_arquivo = id_da_foto + ".jpg"
+        (Path(aplicacao.config["PHOTO_DIR"]) / nome_do_arquivo).write_bytes(imagem_processada.getvalue())
+        obter_banco().execute("INSERT INTO photos VALUES(?,?,?,?)", (id_da_foto, nome_do_arquivo, g.actor["id"], agora_utc()))
+        registrar_auditoria("photo_uploaded", id_da_foto)
+        return {"id": id_da_foto}, 201
 
-    @app.get("/api/photos/<photo_id>")
-    def get_photo(photo_id):
-        row = db().execute("SELECT filename FROM photos WHERE id=?", (photo_id,)).fetchone()
-        if not row:
-            raise Problem("Foto não encontrada.", 404)
-        return send_from_directory(app.config["PHOTO_DIR"], row["filename"], mimetype="image/jpeg")
+    @aplicacao.get("/api/photos/<photo_id>")
+    def obter_foto(photo_id):
+        foto = obter_banco().execute("SELECT filename FROM photos WHERE id=?", (photo_id,)).fetchone()
+        if not foto:
+            raise ErroDaAplicacao("Foto não encontrada.", 404)
+        return send_from_directory(aplicacao.config["PHOTO_DIR"], foto["filename"], mimetype="image/jpeg")
 
-    @app.post("/api/photos/<photo_id>/illustrate")
-    def illustrate_photo(photo_id):
-        require("write")
-        return illustration.generate(photo_id, (request.get_json(silent=True) or {}).get("previous_cover"))
+    @aplicacao.post("/api/photos/<photo_id>/illustrate")
+    def criar_capa_fotografica(photo_id):
+        exigir_permissao("write")
+        return illustration.gerar_capa_fotografica(photo_id, (request.get_json(silent=True) or {}).get("previous_cover"))
 
-    @app.post("/api/photos/<photo_id>/analyze")
-    def analyze_photo(photo_id):
-        require("write")
-        return vision.analyze(photo_id)
+    @aplicacao.post("/api/photos/<photo_id>/analyze")
+    def analisar_foto_api(photo_id):
+        exigir_permissao("write")
+        return vision.analisar_foto(photo_id)
 
-    @app.get("/api/items/<int:item_id>/qr")
-    def qr(item_id):
-        domain.item_or_404(item_id)
+    @aplicacao.get("/api/items/<int:item_id>/qr")
+    def gerar_codigo_qr(item_id):
+        domain.buscar_item_ou_erro(item_id)
         import qrcode
-        asset_id = request.args.get("asset_id", type=int)
-        if asset_id and not db().execute("SELECT 1 FROM assets WHERE id=? AND item_id=?", (asset_id, item_id)).fetchone():
-            raise Problem("Equipamento não encontrado.", 404)
-        url = app.config["ERP_PUBLIC_URL"] if g.actor["source"] == "erp" else app.config["PUBLIC_URL"]
-        url += ("&" if "?" in url else "?") + "item=" + str(item_id)
-        if asset_id:
-            url += "&asset=" + str(asset_id)
-        output = io.BytesIO()
-        qrcode.make(url).save(output, format="PNG")
-        output.seek(0)
-        return send_file(output, mimetype="image/png")
+        id_do_patrimonio = request.args.get("asset_id", type=int)
+        if id_do_patrimonio and not obter_banco().execute("SELECT 1 FROM assets WHERE id=? AND item_id=?", (id_do_patrimonio, item_id)).fetchone():
+            raise ErroDaAplicacao("Equipamento não encontrado.", 404)
+        endereco_publico = aplicacao.config["ERP_PUBLIC_URL"] if g.actor["source"] == "erp" else aplicacao.config["PUBLIC_URL"]
+        endereco_publico += ("&" if "?" in endereco_publico else "?") + "item=" + str(item_id)
+        if id_do_patrimonio:
+            endereco_publico += "&asset=" + str(id_do_patrimonio)
+        arquivo_de_saida = io.BytesIO()
+        qrcode.make(endereco_publico).save(arquivo_de_saida, format="PNG")
+        arquivo_de_saida.seek(0)
+        return send_file(arquivo_de_saida, mimetype="image/png")
 
-    @app.get("/api/export")
-    def export():
-        output = io.StringIO(newline="")
-        output.write("\ufeff")
-        writer = csv.writer(output, delimiter=";")
-        writer.writerow(["Código", "Nome", "Categoria", "Fabricante", "Modelo", "Controle", "Disponível", "Em uso", "Em manutenção", "Mínimo", "Meta"])
-        for item in domain.item_rows():
-            values = [item[key] for key in ("sku", "name", "category", "manufacturer", "model", "mode", "available", "assigned", "maintenance", "minimum", "target")]
-            writer.writerow(["'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else value for value in values])
-        return Response(output.getvalue(), mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="inventario-ti.csv"'})
+    @aplicacao.get("/api/export")
+    def exportar_catalogo_csv():
+        arquivo_de_saida = io.StringIO(newline="")
+        arquivo_de_saida.write("\ufeff")
+        gravador_csv = csv.writer(arquivo_de_saida, delimiter=";")
+        gravador_csv.writerow(["Código", "Nome", "Categoria", "Fabricante", "Modelo", "Controle", "Disponível", "Em uso", "Em manutenção", "Mínimo", "Meta"])
+        for item in domain.listar_itens():
+            valores = [item[chave] for chave in ("sku", "name", "category", "manufacturer", "model", "mode", "available", "assigned", "maintenance", "minimum", "target")]
+            gravador_csv.writerow(["'" + valor if isinstance(valor, str) and valor.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else valor for valor in valores])
+        return Response(arquivo_de_saida.getvalue(), mimetype="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="inventario-ti.csv"'})
 
-    @app.get("/api/users")
-    def get_users():
-        require("admin")
-        return {"users": [dict(row) for row in db().execute("SELECT id,username,name,role,active FROM users ORDER BY name")]}
+    @aplicacao.get("/api/users")
+    def listar_usuarios_api():
+        exigir_permissao("admin")
+        return {"users": [dict(row) for row in obter_banco().execute("SELECT id,username,name,role,active FROM users ORDER BY name")]}
 
-    @app.post("/api/users")
-    @mutate("admin")
-    def add_user():
-        data = body()
-        user_id = create_user(data.get("username"), data.get("name"), data.get("password"), data.get("role", "viewer"))
-        audit("user_created", user_id, {"role": data.get("role", "viewer")})
-        return {"id": user_id, "message": "Usuário criado."}, 201
+    @aplicacao.post("/api/users")
+    @proteger_mutacao("admin")
+    def criar_usuario_api():
+        dados = ler_corpo_json()
+        id_do_usuario = criar_usuario(dados.get("username"), dados.get("name"), dados.get("password"), dados.get("role", "viewer"))
+        registrar_auditoria("user_created", id_do_usuario, {"role": dados.get("role", "viewer")})
+        return {"id": id_do_usuario, "message": "Usuário criado."}, 201
 
-    @app.patch("/api/users/<int:user_id>")
-    @mutate("admin")
-    def change_user(user_id):
-        data = body()
-        current = db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-        if not current:
-            raise Problem("Usuário não encontrado.", 404)
-        active = data.get("active", bool(current["active"]))
-        role = data.get("role", current["role"])
-        if not isinstance(active, bool) or role not in ("admin", "operator", "viewer"):
-            raise Problem("Perfil ou situação inválidos.")
-        if current["role"] == "admin" and current["active"] and (not active or role != "admin") and db().execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0] <= 1:
-            raise Problem("Mantenha pelo menos um administrador ativo.", 409)
-        db().execute("UPDATE users SET active=?,role=? WHERE id=?", (int(active), role, user_id))
-        db().execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-        audit("user_changed", user_id, {"role": role, "active": active})
+    @aplicacao.patch("/api/users/<int:user_id>")
+    @proteger_mutacao("admin")
+    def atualizar_usuario_api(user_id):
+        dados = ler_corpo_json()
+        usuario_atual = obter_banco().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        if not usuario_atual:
+            raise ErroDaAplicacao("Usuário não encontrado.", 404)
+        ativo = dados.get("active", bool(usuario_atual["active"]))
+        perfil = dados.get("role", usuario_atual["role"])
+        if not isinstance(ativo, bool) or perfil not in ("admin", "operator", "viewer"):
+            raise ErroDaAplicacao("Perfil ou situação inválidos.")
+        if usuario_atual["role"] == "admin" and usuario_atual["active"] and (not ativo or perfil != "admin") and obter_banco().execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0] <= 1:
+            raise ErroDaAplicacao("Mantenha pelo menos um administrador ativo.", 409)
+        obter_banco().execute("UPDATE users SET active=?,role=? WHERE id=?", (int(ativo), perfil, user_id))
+        obter_banco().execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        registrar_auditoria("user_changed", user_id, {"role": perfil, "active": ativo})
         return {"message": "Usuário atualizado; sessões anteriores revogadas."}
 
-    return app
+    return aplicacao

@@ -3,21 +3,48 @@ import shutil
 import zipfile
 from pathlib import Path
 
-root = Path(__file__).resolve().parent.parent
-target = root / "dist" / "casanova"
-controller = target / "App" / "Controller"
-view = target / "App" / "View" / "inventario_ti"
-assets = target / "public" / "inventario-ti"
-for folder in (controller, view, assets):
-    folder.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(root / "integration/casanova/Inventario_ti.php", controller / "Inventario_ti.php")
-shutil.copyfile(root / "integration/casanova/show.php", view / "show.php")
-shutil.copyfile(root / "web/index.html", view / "index.html")
-for name in ("app.js", "app.css", "mark.svg"):
-    shutil.copyfile(root / "web" / name, assets / name)
-archive = root / "dist" / "integracao-casanova-revisao.zip"
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
-    for path in sorted(target.rglob("*")):
-        if path.is_file():
-            output.write(path, path.relative_to(target))
-print(f"Pacote local para revisão: {archive}")
+RAIZ_DO_PROJETO = Path(__file__).resolve().parent.parent
+DIRETORIO_DE_REVISAO = RAIZ_DO_PROJETO / "dist" / "casanova"
+DIRETORIO_DO_CONTROLADOR = DIRETORIO_DE_REVISAO / "App" / "Controller"
+DIRETORIO_DA_TELA = DIRETORIO_DE_REVISAO / "App" / "View" / "inventario_ti"
+DIRETORIO_DOS_RECURSOS = DIRETORIO_DE_REVISAO / "public" / "inventario-ti"
+CAMINHO_DO_PACOTE = RAIZ_DO_PROJETO / "dist" / "integracao-casanova-revisao.zip"
+
+
+def criar_diretorios():
+    """Cria a estrutura de diretórios esperada pelo ERP Casa Nova."""
+    for diretorio in (DIRETORIO_DO_CONTROLADOR, DIRETORIO_DA_TELA, DIRETORIO_DOS_RECURSOS):
+        diretorio.mkdir(parents=True, exist_ok=True)
+
+
+def copiar_arquivos_da_integracao():
+    """Copia o controlador, a tela e os recursos compartilhados para revisão."""
+    arquivos_para_copiar = (
+        (RAIZ_DO_PROJETO / "integration/casanova/Inventario_ti.php", DIRETORIO_DO_CONTROLADOR / "Inventario_ti.php"),
+        (RAIZ_DO_PROJETO / "integration/casanova/show.php", DIRETORIO_DA_TELA / "show.php"),
+        (RAIZ_DO_PROJETO / "web/index.html", DIRETORIO_DA_TELA / "index.html"),
+    )
+    for origem, destino in arquivos_para_copiar:
+        shutil.copyfile(origem, destino)
+
+    for nome_do_recurso in ("app.js", "app.css", "mark.svg"):
+        shutil.copyfile(RAIZ_DO_PROJETO / "web" / nome_do_recurso, DIRETORIO_DOS_RECURSOS / nome_do_recurso)
+
+
+def criar_pacote_de_revisao():
+    """Empacota os arquivos preparados sem instalá-los no ERP."""
+    with zipfile.ZipFile(CAMINHO_DO_PACOTE, "w", zipfile.ZIP_DEFLATED) as pacote:
+        for caminho in sorted(DIRETORIO_DE_REVISAO.rglob("*")):
+            if caminho.is_file():
+                pacote.write(caminho, caminho.relative_to(DIRETORIO_DE_REVISAO))
+
+
+def main():
+    criar_diretorios()
+    copiar_arquivos_da_integracao()
+    criar_pacote_de_revisao()
+    print(f"Pacote local para revisão: {CAMINHO_DO_PACOTE}")
+
+
+if __name__ == "__main__":
+    main()

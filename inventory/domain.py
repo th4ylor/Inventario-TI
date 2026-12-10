@@ -1,106 +1,183 @@
 import json
 import re
 import uuid
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 from flask import g
-from .db import db, now
-from .security import Problem, audit, require
+from .db import obter_banco, agora_utc
+from .security import ErroDaAplicacao, exigir_permissao, registrar_auditoria
 
 
-def text(data, key, maximum=160, required=False, default=""):
-    value = data.get(key, default)
-    if not isinstance(value, str) or len(value.strip()) > maximum or (required and not value.strip()):
-        raise Problem(f"Campo {key}: texto inválido ou acima de {maximum} caracteres.")
-    return value.strip()
+def ler_texto(dados, campo, limite=160, obrigatorio=False, padrao=""):
+    """Lê, valida e normaliza um campo de texto recebido pela API."""
+    valor = dados.get(campo, padrao)
+    if (
+        not isinstance(valor, str)
+        or len(valor.strip()) > limite
+        or (obrigatorio and not valor.strip())
+    ):
+        raise ErroDaAplicacao(
+            f"Campo {campo}: texto inválido ou acima de {limite} caracteres."
+        )
+    return valor.strip()
 
 
-def integer(data, key, minimum=0, maximum=1000000, default=None):
-    value = data.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
-        raise Problem(f"Campo {key}: informe um inteiro entre {minimum} e {maximum}.")
-    return value
+def ler_inteiro(dados, campo, minimo=0, maximo=1000000, padrao=None):
+    """Lê um número inteiro e verifica se está dentro dos limites permitidos."""
+    valor = dados.get(campo, padrao)
+    if isinstance(valor, bool) or not isinstance(valor, int) or not minimo <= valor <= maximo:
+        raise ErroDaAplicacao(f"Campo {campo}: informe um inteiro entre {minimo} e {maximo}.")
+    return valor
 
 
-def location(value):
-    if type(value) is not int or not 1 <= value <= 2**63 - 1:
-        raise Problem("Selecione uma localização válida.")
-    if not db().execute("SELECT 1 FROM locations WHERE id=?", (value,)).fetchone():
-        raise Problem("Selecione uma localização válida.")
-    return value
+def validar_localizacao(valor):
+    """Confirma que o identificador informado pertence a uma localização existente."""
+    if type(valor) is not int or not 1 <= valor <= 2**63 - 1:
+        raise ErroDaAplicacao("Selecione uma localização válida.")
+    if not obter_banco().execute("SELECT 1 FROM locations WHERE id=?", (valor,)).fetchone():
+        raise ErroDaAplicacao("Selecione uma localização válida.")
+    return valor
 
 
-def item_or_404(item_id):
-    item = db().execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
-    if not item:
-        raise Problem("Item não encontrado.", 404)
+def buscar_item_ou_erro(item_id):
+    """Busca um item ou informa à rota que ele não existe."""
+    item = obter_banco().execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
+    if item is None:
+        raise ErroDaAplicacao("Item não encontrado.", 404)
     return dict(item)
 
 
-def locations():
-    rows = [dict(row) for row in db().execute("SELECT * FROM locations ORDER BY name COLLATE NOCASE")]
-    by_id = {row["id"]: row for row in rows}
-    for row in rows:
-        names, parent = [row["name"]], row["parent_id"]
-        while parent in by_id:
-            names.insert(0, by_id[parent]["name"])
-            parent = by_id[parent]["parent_id"]
-        row["path"] = " / ".join(names)
-    return sorted(rows, key=lambda row: row["path"].casefold())
+def listar_localizacoes():
+    """Lista localizações e monta o caminho completo de cada uma."""
+    locais = [dict(linha) for linha in obter_banco().execute(
+        "SELECT * FROM locations ORDER BY name COLLATE NOCASE"
+    )]
+    local_por_id = {local["id"]: local for local in locais}
+    for local in locais:
+        partes_do_caminho = [local["name"]]
+        id_pai = local["parent_id"]
+        while id_pai in local_por_id:
+            partes_do_caminho.insert(0, local_por_id[id_pai]["name"])
+            id_pai = local_por_id[id_pai]["parent_id"]
+        local["path"] = " / ".join(partes_do_caminho)
+    return sorted(locais, key=lambda local: local["path"].casefold())
 
 
-def item_rows(query="", category="", only_low=False):
-    rows = db().execute("""SELECT i.*,
-     (SELECT cover_id FROM illustrations WHERE photo_id=i.photo_id) cover_id,
-     CASE WHEN i.mode='bulk' THEN COALESCE((SELECT SUM(b.quantity) FROM balances b JOIN locations l ON l.id=b.location_id WHERE b.item_id=i.id AND l.usable=1),0)
-       ELSE (SELECT COUNT(*) FROM assets a JOIN locations l ON l.id=a.location_id WHERE a.item_id=i.id AND a.state='available' AND l.usable=1) END available,
-     CASE WHEN i.mode='bulk' THEN COALESCE((SELECT SUM(b.quantity) FROM balances b WHERE b.item_id=i.id),0)
-       ELSE (SELECT COUNT(*) FROM assets a WHERE a.item_id=i.id AND a.state!='retired') END stored,
-     CASE WHEN i.mode='bulk' THEN COALESCE((SELECT SUM(quantity-returned) FROM loans WHERE item_id=i.id),0)
-       ELSE (SELECT COUNT(*) FROM assets WHERE item_id=i.id AND state='in_use') END assigned,
-     (SELECT COUNT(*) FROM assets WHERE item_id=i.id AND state='maintenance') maintenance
-     FROM items i ORDER BY i.name COLLATE NOCASE""").fetchall()
-    result = []
-    for row in rows:
-        record = dict(row)
-        record["low"] = record["available"] <= record["minimum"]
-        record["replenish"] = max(0, record["target"] - record["available"])
-        searchable = " ".join(str(record[k]) for k in ("sku", "name", "category", "manufacturer", "model", "specifications")).casefold()
-        if query and not all(word in searchable for word in query.casefold().split()):
+def listar_itens(consulta="", categoria="", somente_abaixo_do_minimo=False):
+    """Lista itens com saldos calculados e filtros do catálogo aplicados."""
+    linhas_do_banco = obter_banco().execute(
+        """
+        SELECT
+            i.*,
+            (SELECT cover_id FROM illustrations WHERE photo_id = i.photo_id) AS cover_id,
+            CASE
+                WHEN i.mode = 'bulk' THEN COALESCE((
+                    SELECT SUM(b.quantity)
+                    FROM balances b
+                    JOIN locations l ON l.id = b.location_id
+                    WHERE b.item_id = i.id AND l.usable = 1
+                ), 0)
+                ELSE (
+                    SELECT COUNT(*)
+                    FROM assets a
+                    JOIN locations l ON l.id = a.location_id
+                    WHERE a.item_id = i.id
+                      AND a.state = 'available'
+                      AND l.usable = 1
+                )
+            END AS available,
+            CASE
+                WHEN i.mode = 'bulk' THEN COALESCE((
+                    SELECT SUM(b.quantity)
+                    FROM balances b
+                    WHERE b.item_id = i.id
+                ), 0)
+                ELSE (
+                    SELECT COUNT(*)
+                    FROM assets a
+                    WHERE a.item_id = i.id AND a.state != 'retired'
+                )
+            END AS stored,
+            CASE
+                WHEN i.mode = 'bulk' THEN COALESCE((
+                    SELECT SUM(quantity - returned)
+                    FROM loans
+                    WHERE item_id = i.id
+                ), 0)
+                ELSE (
+                    SELECT COUNT(*)
+                    FROM assets
+                    WHERE item_id = i.id AND state = 'in_use'
+                )
+            END AS assigned,
+            (
+                SELECT COUNT(*)
+                FROM assets
+                WHERE item_id = i.id AND state = 'maintenance'
+            ) AS maintenance
+        FROM items i
+        ORDER BY i.name COLLATE NOCASE
+        """
+    ).fetchall()
+    itens = []
+    for linha in linhas_do_banco:
+        item = dict(linha)
+        item["low"] = item["available"] <= item["minimum"]
+        item["replenish"] = max(0, item["target"] - item["available"])
+        campos_de_busca = (
+            "sku",
+            "name",
+            "category",
+            "manufacturer",
+            "model",
+            "specifications",
+        )
+        texto_de_busca = " ".join(
+            str(item[campo]) for campo in campos_de_busca
+        ).casefold()
+        if consulta and not all(termo in texto_de_busca for termo in consulta.casefold().split()):
             continue
-        if category and category != record["category"]:
+        if categoria and categoria != item["category"]:
             continue
-        if only_low and not record["low"]:
+        if somente_abaixo_do_minimo and not item["low"]:
             continue
-        result.append(record)
-    return result
+        itens.append(item)
+    return itens
 
 
-def reconcile_alert(item_id):
-    record = next(row for row in item_rows() if row["id"] == item_id)
-    active = db().execute("SELECT * FROM alerts WHERE item_id=? AND resolved_at IS NULL", (item_id,)).fetchone()
-    if not record["low"]:
-        if active:
-            db().execute("UPDATE alerts SET resolved_at=? WHERE id=?", (now(), active["id"]))
-            db().execute("UPDATE deliveries SET status='cancelled' WHERE alert_id=? AND status IN ('pending','failed')", (active["id"],))
+def atualizar_alerta_de_estoque(item_id):
+    """Abre, atualiza ou encerra o alerta conforme o saldo atual do item."""
+    item = next(item for item in listar_itens() if item["id"] == item_id)
+    alerta_ativo = obter_banco().execute(
+        "SELECT * FROM alerts WHERE item_id=? AND resolved_at IS NULL", (item_id,)
+    ).fetchone()
+    if not item["low"]:
+        if alerta_ativo:
+            obter_banco().execute("UPDATE alerts SET resolved_at=? WHERE id=?", (agora_utc(), alerta_ativo["id"]))
+            obter_banco().execute("UPDATE deliveries SET status='cancelled' WHERE alert_id=? AND status IN ('pending','failed')", (alerta_ativo["id"],))
         return
-    severity = "empty" if record["available"] == 0 else "low"
-    if active:
-        alert_id = active["id"]
-        db().execute("UPDATE alerts SET severity=?,available=? WHERE id=?", (severity, record["available"], alert_id))
+    gravidade = "empty" if item["available"] == 0 else "low"
+    if alerta_ativo:
+        id_alerta = alerta_ativo["id"]
+        obter_banco().execute("UPDATE alerts SET severity=?,available=? WHERE id=?", (gravidade, item["available"], id_alerta))
     else:
-        alert_id = db().execute("INSERT INTO alerts(item_id,severity,available,opened_at) VALUES(?,?,?,?)", (item_id, severity, record["available"], now())).lastrowid
-    db().execute("INSERT OR IGNORE INTO deliveries(alert_id,severity) VALUES(?,?)", (alert_id, severity))
+        id_alerta = obter_banco().execute("INSERT INTO alerts(item_id,severity,available,opened_at) VALUES(?,?,?,?)", (item_id, gravidade, item["available"], agora_utc())).lastrowid
+    obter_banco().execute("INSERT OR IGNORE INTO deliveries(alert_id,severity) VALUES(?,?)", (id_alerta, gravidade))
 
 
-def movements(item_id=None, limit=100):
-    sql = """SELECT m.*,i.name item_name,i.sku,i.unit,a.tag,l1.name source_name,l2.name destination_name
+def listar_movimentacoes(item_id=None, limite=100):
+    """Lista o histórico, opcionalmente filtrado por item e quantidade de linhas."""
+    consulta_sql = """SELECT m.*,i.name item_name,i.sku,i.unit,a.tag,l1.name source_name,l2.name destination_name
      FROM movements m JOIN items i ON i.id=m.item_id LEFT JOIN assets a ON a.id=m.asset_id
      LEFT JOIN locations l1 ON l1.id=m.source_id LEFT JOIN locations l2 ON l2.id=m.destination_id"""
-    return [dict(row) for row in db().execute(sql + (" WHERE m.item_id=?" if item_id else "") + " ORDER BY m.id DESC LIMIT ?", (item_id, limit) if item_id else (limit,))]
+    filtro_item = " WHERE m.item_id=?" if item_id else ""
+    parametros = (item_id, limite) if item_id else (limite,)
+    consulta = consulta_sql + filtro_item + " ORDER BY m.id DESC LIMIT ?"
+    return [dict(linha) for linha in obter_banco().execute(consulta, parametros)]
 
 
-def pending_deliveries():
-    sql = """
+def listar_devolucoes_pendentes():
+    """Lista empréstimos ainda não devolvidos e indica prazos vencidos."""
+    consulta_sql = """
         WITH pending AS (
             SELECT item_id, NULL AS asset_id, NULL AS tag, assignee, due_date, quantity-returned AS quantity
             FROM loans WHERE quantity > returned
@@ -112,201 +189,249 @@ def pending_deliveries():
         FROM pending p JOIN items i ON i.id = p.item_id
         ORDER BY p.due_date IS NULL, p.due_date, i.name COLLATE NOCASE, p.assignee
     """
-    return [dict(row) for row in db().execute(sql)]
+    return [dict(linha) for linha in obter_banco().execute(consulta_sql)]
 
 
-def record_movement(item_id, kind, quantity, reason, source=None, destination=None, asset_id=None, assignee="", ticket_id=None):
-    db().execute("INSERT INTO movements(item_id,asset_id,kind,quantity,source_id,destination_id,actor,actor_name,assignee,reason,ticket_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (item_id, asset_id, kind, quantity, source, destination, g.actor["id"], g.actor["name"], assignee, reason, ticket_id, now()))
+def registrar_movimentacao(
+    item_id,
+    tipo,
+    quantidade,
+    motivo,
+    origem=None,
+    destino=None,
+    patrimonio_id=None,
+    responsavel="",
+    chamado_id=None,
+):
+    """Grava a movimentação com a identidade do usuário e o horário atual."""
+    obter_banco().execute(
+        "INSERT INTO movements(item_id,asset_id,kind,quantity,source_id,destination_id,actor,actor_name,assignee,reason,ticket_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            item_id,
+            patrimonio_id,
+            tipo,
+            quantidade,
+            origem,
+            destino,
+            g.actor["id"],
+            g.actor["name"],
+            responsavel,
+            motivo,
+            chamado_id,
+            agora_utc(),
+        ),
+    )
 
 
-def change_balance(item_id, location_id, delta):
-    if delta > 0:
-        db().execute("INSERT INTO balances VALUES(?,?,?) ON CONFLICT(item_id,location_id) DO UPDATE SET quantity=quantity+excluded.quantity", (item_id, location_id, delta))
+def alterar_saldo(item_id, localizacao_id, variacao):
+    """Soma ou subtrai unidades sem permitir saldo negativo."""
+    if variacao > 0:
+        obter_banco().execute("INSERT INTO balances VALUES(?,?,?) ON CONFLICT(item_id,location_id) DO UPDATE SET quantity=quantity+excluded.quantity", (item_id, localizacao_id, variacao))
     else:
-        changed = db().execute("UPDATE balances SET quantity=quantity+? WHERE item_id=? AND location_id=? AND quantity>=?", (delta, item_id, location_id, -delta)).rowcount
-        if changed != 1:
-            raise Problem("Saldo insuficiente nesta localização. Confira o estoque.", 409)
+        linhas_alteradas = obter_banco().execute("UPDATE balances SET quantity=quantity+? WHERE item_id=? AND location_id=? AND quantity>=?", (variacao, item_id, localizacao_id, -variacao)).rowcount
+        if linhas_alteradas != 1:
+            raise ErroDaAplicacao("Saldo insuficiente nesta localização. Confira o estoque.", 409)
 
 
-def due_date(data):
-    value = data.get("due_date") or None
-    if value:
+def validar_prazo_devolucao(dados):
+    """Valida a data de devolução opcional de um empréstimo."""
+    prazo = dados.get("due_date") or None
+    if prazo:
         try:
-            if not isinstance(value, str) or date.fromisoformat(value) < datetime.now(timezone(timedelta(hours=-3))).date():
+            if not isinstance(prazo, str) or date.fromisoformat(prazo) < datetime.now(timezone(timedelta(hours=-3))).date():
                 raise ValueError()
         except (ValueError, TypeError):
-            raise Problem("Prazo de devolução inválido ou anterior a hoje.")
-    return value
+            raise ErroDaAplicacao("Prazo de devolução inválido ou anterior a hoje.")
+    return prazo
 
 
-def add_asset(item_id, data, destination, reason, ticket_id=None):
-    serial = text(data, "serial", 160) or None
-    tag = text(data, "tag", 80) or "TI-" + uuid.uuid4().hex[:10].upper()
-    condition = text(data, "condition", 100, default="Não testado") or "Não testado"
-    asset_id = db().execute("INSERT INTO assets(item_id,tag,serial,state,location_id,condition,created_at) VALUES(?,?,?,'available',?,?,?)", (item_id, tag, serial, destination, condition, now())).lastrowid
-    record_movement(item_id, "in", 1, reason, destination=destination, asset_id=asset_id, ticket_id=ticket_id)
-    return asset_id
+def adicionar_patrimonio(item_id, dados, destino, motivo, chamado_id=None):
+    """Cadastra um equipamento individual e registra sua entrada no estoque."""
+    numero_de_serie = ler_texto(dados, "serial", 160) or None
+    etiqueta = ler_texto(dados, "tag", 80) or "TI-" + uuid.uuid4().hex[:10].upper()
+    condicao = ler_texto(dados, "condition", 100, padrao="Não testado") or "Não testado"
+    id_do_patrimonio = obter_banco().execute(
+        "INSERT INTO assets(item_id,tag,serial,state,location_id,condition,created_at) VALUES(?,?,?,'available',?,?,?)",
+        (item_id, etiqueta, numero_de_serie, destino, condicao, agora_utc()),
+    ).lastrowid
+    registrar_movimentacao(
+        item_id,
+        "in",
+        1,
+        motivo,
+        destino=destino,
+        patrimonio_id=id_do_patrimonio,
+        chamado_id=chamado_id,
+    )
+    return id_do_patrimonio
 
 
-def append_photos(item_id, photo_ids):
-    if not isinstance(photo_ids, list):
-        raise Problem("Lista de fotos inválida.")
-    for photo_id in photo_ids:
-        if not isinstance(photo_id, str) or not db().execute("SELECT 1 FROM photos WHERE id=?", (photo_id,)).fetchone():
-            raise Problem("Foto não encontrada.", 404)
-        db().execute("INSERT OR IGNORE INTO item_photos(item_id,photo_id) VALUES(?,?)", (item_id, photo_id))
-    if photo_ids:
-        db().execute("UPDATE items SET photo_id=COALESCE(photo_id,?) WHERE id=?", (photo_ids[0], item_id))
+def anexar_fotos(item_id, ids_das_fotos):
+    """Associa fotos à ficha sem duplicar imagens já cadastradas."""
+    if not isinstance(ids_das_fotos, list):
+        raise ErroDaAplicacao("Lista de fotos inválida.")
+    for id_da_foto in ids_das_fotos:
+        if not isinstance(id_da_foto, str) or not obter_banco().execute("SELECT 1 FROM photos WHERE id=?", (id_da_foto,)).fetchone():
+            raise ErroDaAplicacao("Foto não encontrada.", 404)
+        obter_banco().execute("INSERT OR IGNORE INTO item_photos(item_id,photo_id) VALUES(?,?)", (item_id, id_da_foto))
+    if ids_das_fotos:
+        obter_banco().execute("UPDATE items SET photo_id=COALESCE(photo_id,?) WHERE id=?", (ids_das_fotos[0], item_id))
 
 
-def gallery(item):
-    photos = [item["photo_id"]] if item["photo_id"] else []
-    photos.extend(row["photo_id"] for row in db().execute(
+def listar_fotos(item):
+    """Retorna a capa e as demais fotos da ficha sem repetição."""
+    fotos = [item["photo_id"]] if item["photo_id"] else []
+    fotos.extend(linha["photo_id"] for linha in obter_banco().execute(
         "SELECT photo_id FROM item_photos WHERE item_id=? ORDER BY id", (item["id"],)))
-    return list(dict.fromkeys(photos))
+    return list(dict.fromkeys(fotos))
 
 
-def create_item(data):
-    mode = data.get("mode")
-    if mode not in ("bulk", "individual"):
-        raise Problem("Selecione controle por quantidade ou individual.")
-    fields = {key: text(data, key, maximum, required) for key, maximum, required in (
+def cadastrar_item(dados):
+    """Cria a ficha do item e registra seu saldo inicial na mesma operação."""
+    tipo_de_controle = dados.get("mode")
+    if tipo_de_controle not in ("bulk", "individual"):
+        raise ErroDaAplicacao("Selecione controle por quantidade ou individual.")
+    campos = {chave: ler_texto(dados, chave, limite, obrigatorio) for chave, limite, obrigatorio in (
         ("name", 180, True), ("category", 80, True), ("manufacturer", 100, False),
         ("model", 120, False), ("specifications", 3000, False))}
-    sku = text(data, "sku", 80) or "IT-" + uuid.uuid4().hex[:8].upper()
-    minimum = integer(data, "minimum", default=0)
-    target = integer(data, "target", minimum=minimum, default=minimum)
-    unit = text(data, "unit", 20, default="un") or "un"
-    if mode == "individual" and unit != "un":
-        raise Problem("Equipamentos individuais devem usar a unidade 'un'.")
-    photo_id = data.get("photo_id") or None
-    if photo_id and not db().execute("SELECT 1 FROM photos WHERE id=?", (str(photo_id),)).fetchone():
-        raise Problem("Foto não encontrada.")
-    timestamp = now()
-    item_id = db().execute("INSERT INTO items(sku,name,category,manufacturer,model,specifications,mode,unit,minimum,target,photo_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                          (sku, fields["name"], fields["category"], fields["manufacturer"], fields["model"], fields["specifications"], mode, unit, minimum, target, photo_id, timestamp, timestamp)).lastrowid
-    if mode == "bulk":
-        quantity = integer(data, "quantity", default=0)
-        if quantity:
-            destination = location(data.get("location_id"))
-            change_balance(item_id, destination, quantity)
-            record_movement(item_id, "in", quantity, "Contagem inicial confirmada", destination=destination)
+    sku = ler_texto(dados, "sku", 80) or "IT-" + uuid.uuid4().hex[:8].upper()
+    minimo = ler_inteiro(dados, "minimum", padrao=0)
+    meta = ler_inteiro(dados, "target", minimo=minimo, padrao=minimo)
+    unidade = ler_texto(dados, "unit", 20, padrao="un") or "un"
+    if tipo_de_controle == "individual" and unidade != "un":
+        raise ErroDaAplicacao("Equipamentos individuais devem usar a unidade 'un'.")
+    id_da_foto = dados.get("photo_id") or None
+    if id_da_foto and not obter_banco().execute("SELECT 1 FROM photos WHERE id=?", (str(id_da_foto),)).fetchone():
+        raise ErroDaAplicacao("Foto não encontrada.")
+    instante = agora_utc()
+    id_do_item = obter_banco().execute(
+        "INSERT INTO items(sku,name,category,manufacturer,model,specifications,mode,unit,minimum,target,photo_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (sku, campos["name"], campos["category"], campos["manufacturer"], campos["model"], campos["specifications"], tipo_de_controle, unidade, minimo, meta, id_da_foto, instante, instante),
+    ).lastrowid
+    if tipo_de_controle == "bulk":
+        quantidade = ler_inteiro(dados, "quantity", padrao=0)
+        if quantidade:
+            localizacao_destino = validar_localizacao(dados.get("location_id"))
+            alterar_saldo(id_do_item, localizacao_destino, quantidade)
+            registrar_movimentacao(id_do_item, "in", quantidade, "Contagem inicial confirmada", destino=localizacao_destino)
     else:
-        assets = data.get("assets", [])
-        if not isinstance(assets, list) or len(assets) > 100 or any(not isinstance(asset, dict) for asset in assets):
-            raise Problem("Envie até 100 equipamentos por cadastro.")
-        if assets:
-            destination = location(data.get("location_id"))
-            for asset in assets:
-                add_asset(item_id, asset, destination, "Contagem inicial confirmada")
-    append_photos(item_id, data.get("photo_ids", []))
-    audit("item_created", item_id, {"mode": mode})
-    reconcile_alert(item_id)
-    return {"id": item_id, "message": "Item cadastrado e estoque registrado."}, 201
+        patrimonios = dados.get("assets", [])
+        if not isinstance(patrimonios, list) or len(patrimonios) > 100 or any(not isinstance(patrimonio, dict) for patrimonio in patrimonios):
+            raise ErroDaAplicacao("Envie até 100 equipamentos por cadastro.")
+        if patrimonios:
+            localizacao_destino = validar_localizacao(dados.get("location_id"))
+            for patrimonio in patrimonios:
+                adicionar_patrimonio(id_do_item, patrimonio, localizacao_destino, "Contagem inicial confirmada")
+    anexar_fotos(id_do_item, dados.get("photo_ids", []))
+    registrar_auditoria("item_created", id_do_item, {"mode": tipo_de_controle})
+    atualizar_alerta_de_estoque(id_do_item)
+    return {"id": id_do_item, "message": "Item cadastrado e estoque registrado."}, 201
 
 
-def update_item(item_id, data):
-    original = item_or_404(item_id)
-    values = {}
-    if "photo_id" in data:
-        photo_id = text(data, "photo_id", 32, True)
-        if not db().execute("SELECT 1 FROM photos WHERE id=?", (photo_id,)).fetchone():
-            raise Problem("Foto não encontrada.", 404)
-        values["photo_id"] = photo_id
-    for key, maximum in (("name", 180), ("category", 80), ("manufacturer", 100), ("model", 120), ("specifications", 3000), ("unit", 20)):
-        values[key] = text(data, key, maximum, key in ("name", "category", "unit"), default=original[key])
-    values["minimum"] = integer(data, "minimum", default=original["minimum"])
-    values["target"] = integer(data, "target", minimum=values["minimum"], default=original["target"])
-    if values["unit"] != original["unit"]:
-        raise Problem("A unidade de um item com histórico deve ser mantida. Cadastre outra variante para mudar a unidade.")
-    db().execute("UPDATE items SET " + ",".join(f"{key}=?" for key in values) + ",updated_at=? WHERE id=?", (*values.values(), now(), item_id))
-    append_photos(item_id, data.get("photo_ids", []))
-    audit("item_updated", item_id, values)
-    reconcile_alert(item_id)
+def atualizar_item(item_id, dados):
+    cadastro_atual = buscar_item_ou_erro(item_id)
+    campos_atualizados = {}
+    if "photo_id" in dados:
+        id_da_foto = ler_texto(dados, "photo_id", 32, True)
+        if not obter_banco().execute("SELECT 1 FROM photos WHERE id=?", (id_da_foto,)).fetchone():
+            raise ErroDaAplicacao("Foto não encontrada.", 404)
+        campos_atualizados["photo_id"] = id_da_foto
+    for chave, limite in (("name", 180), ("category", 80), ("manufacturer", 100), ("model", 120), ("specifications", 3000), ("unit", 20)):
+        campos_atualizados[chave] = ler_texto(dados, chave, limite, chave in ("name", "category", "unit"), padrao=cadastro_atual[chave])
+    campos_atualizados["minimum"] = ler_inteiro(dados, "minimum", padrao=cadastro_atual["minimum"])
+    campos_atualizados["target"] = ler_inteiro(dados, "target", minimo=campos_atualizados["minimum"], padrao=cadastro_atual["target"])
+    if campos_atualizados["unit"] != cadastro_atual["unit"]:
+        raise ErroDaAplicacao("A unidade de um item com histórico deve ser mantida. Cadastre outra variante para mudar a unidade.")
+    obter_banco().execute("UPDATE items SET " + ",".join(f"{chave}=?" for chave in campos_atualizados) + ",updated_at=? WHERE id=?", (*campos_atualizados.values(), agora_utc(), item_id))
+    anexar_fotos(item_id, dados.get("photo_ids", []))
+    registrar_auditoria("item_updated", item_id, campos_atualizados)
+    atualizar_alerta_de_estoque(item_id)
     return {"message": "Cadastro atualizado."}
 
 
-def move(item_id, data):
-    item = item_or_404(item_id)
-    kind = text(data, "kind", 30, True)
-    reason = text(data, "reason", 1000, required=kind != "in")
-    if kind == "in" and not reason:
-        reason = "Entrada de estoque"
-    if kind != "in" and len(reason) < 3:
-        raise Problem("Descreva o motivo com pelo menos 3 caracteres.")
-    assignee = text(data, "assignee", 160)
-    ticket_id = data.get("ticket_id") or None
-    if ticket_id is not None:
-        ticket_id = integer({"ticket_id": ticket_id}, "ticket_id", 1, 2147483647)
-    source, destination = None, None
+def movimentar_item(item_id, dados):
+    item = buscar_item_ou_erro(item_id)
+    tipo = ler_texto(dados, "kind", 30, True)
+    motivo = ler_texto(dados, "reason", 1000, obrigatorio=tipo != "in")
+    if tipo == "in" and not motivo:
+        motivo = "Entrada de estoque"
+    if tipo != "in" and len(motivo) < 3:
+        raise ErroDaAplicacao("Descreva o motivo com pelo menos 3 caracteres.")
+    responsavel = ler_texto(dados, "assignee", 160)
+    chamado_id = dados.get("ticket_id") or None
+    if chamado_id is not None:
+        chamado_id = ler_inteiro({"ticket_id": chamado_id}, "ticket_id", 1, 2147483647)
+    origem, destino = None, None
     if item["mode"] == "bulk":
-        if kind not in ("in", "out", "loan", "return", "transfer", "adjust_in", "adjust_out"):
-            raise Problem("Movimentação inválida para controle por quantidade.")
-        if kind.startswith("adjust"):
-            require("admin")
-        quantity = integer(data, "quantity", 1)
-        if kind in ("out", "loan", "transfer", "adjust_out"):
-            source = location(data.get("source_id"))
-        if kind in ("in", "return", "transfer", "adjust_in"):
-            destination = location(data.get("destination_id"))
-        if kind == "transfer" and source == destination:
-            raise Problem("Origem e destino devem ser diferentes.")
-        if kind == "loan":
-            if not db().execute("SELECT usable FROM locations WHERE id=?", (source,)).fetchone()[0]:
-                raise Problem("Materiais em local indisponível não podem ser emprestados.", 409)
-            if not assignee:
-                raise Problem("Informe quem recebeu o empréstimo.")
-            deadline = due_date(data)
-            db().execute("INSERT INTO loans(item_id,quantity,assignee,due_date,created_at) VALUES(?,?,?,?,?)", (item_id, quantity, assignee, deadline, now()))
-        if kind == "return":
-            loan_id = integer(data, "loan_id", 1)
-            loan = db().execute("SELECT * FROM loans WHERE id=? AND item_id=?", (loan_id, item_id)).fetchone()
-            if not loan or quantity > loan["quantity"] - loan["returned"]:
-                raise Problem("Quantidade de devolução superior ao empréstimo pendente.", 409)
-            assignee = loan["assignee"]
-            db().execute("UPDATE loans SET returned=returned+? WHERE id=?", (quantity, loan_id))
-        if source:
-            change_balance(item_id, source, -quantity)
-        if destination:
-            change_balance(item_id, destination, quantity)
-        record_movement(item_id, kind, quantity, reason, source, destination, assignee=assignee, ticket_id=ticket_id)
+        if tipo not in ("in", "out", "loan", "return", "transfer", "adjust_in", "adjust_out"):
+            raise ErroDaAplicacao("Movimentação inválida para controle por quantidade.")
+        if tipo.startswith("adjust"):
+            exigir_permissao("admin")
+        quantidade = ler_inteiro(dados, "quantity", 1)
+        if tipo in ("out", "loan", "transfer", "adjust_out"):
+            origem = validar_localizacao(dados.get("source_id"))
+        if tipo in ("in", "return", "transfer", "adjust_in"):
+            destino = validar_localizacao(dados.get("destination_id"))
+        if tipo == "transfer" and origem == destino:
+            raise ErroDaAplicacao("Origem e destino devem ser diferentes.")
+        if tipo == "loan":
+            if not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (origem,)).fetchone()[0]:
+                raise ErroDaAplicacao("Materiais em local indisponível não podem ser emprestados.", 409)
+            if not responsavel:
+                raise ErroDaAplicacao("Informe quem recebeu o empréstimo.")
+            prazo = validar_prazo_devolucao(dados)
+            obter_banco().execute("INSERT INTO loans(item_id,quantity,assignee,due_date,created_at) VALUES(?,?,?,?,?)", (item_id, quantidade, responsavel, prazo, agora_utc()))
+        if tipo == "return":
+            id_do_emprestimo = ler_inteiro(dados, "loan_id", 1)
+            emprestimo = obter_banco().execute("SELECT * FROM loans WHERE id=? AND item_id=?", (id_do_emprestimo, item_id)).fetchone()
+            if not emprestimo or quantidade > emprestimo["quantity"] - emprestimo["returned"]:
+                raise ErroDaAplicacao("Quantidade de devolução superior ao empréstimo pendente.", 409)
+            responsavel = emprestimo["assignee"]
+            obter_banco().execute("UPDATE loans SET returned=returned+? WHERE id=?", (quantidade, id_do_emprestimo))
+        if origem:
+            alterar_saldo(item_id, origem, -quantidade)
+        if destino:
+            alterar_saldo(item_id, destino, quantidade)
+        registrar_movimentacao(item_id, tipo, quantidade, motivo, origem, destino, responsavel=responsavel, chamado_id=chamado_id)
     else:
-        if kind == "in":
-            destination = location(data.get("destination_id"))
-            add_asset(item_id, data, destination, reason, ticket_id)
+        if tipo == "in":
+            destino = validar_localizacao(dados.get("destination_id"))
+            adicionar_patrimonio(item_id, dados, destino, motivo, chamado_id)
         else:
-            asset_id = integer(data, "asset_id", 1)
-            asset = db().execute("SELECT * FROM assets WHERE id=? AND item_id=?", (asset_id, item_id)).fetchone()
-            if not asset:
-                raise Problem("Equipamento não encontrado.", 404)
-            source = asset["location_id"]
-            state = asset["state"]
-            deadline = None
-            if kind in ("loan", "out") and state == "available":
-                if not db().execute("SELECT usable FROM locations WHERE id=?", (source,)).fetchone()[0]:
-                    raise Problem("Equipamento em local indisponível não pode ser entregue para uso.", 409)
-                if not assignee:
-                    raise Problem("Informe o responsável pelo equipamento.")
-                state = "in_use"
-                deadline = due_date(data)
-            elif kind == "return" and state == "in_use":
-                state, destination = "available", location(data.get("destination_id"))
-            elif kind == "transfer" and state == "available":
-                destination = location(data.get("destination_id"))
-                if source == destination:
-                    raise Problem("Origem e destino devem ser diferentes.")
-            elif kind == "maintenance" and state in ("available", "in_use"):
-                state, destination = "maintenance", location(data.get("destination_id"))
-            elif kind == "restore" and state == "maintenance":
-                state, destination = "available", location(data.get("destination_id"))
-            elif kind == "retire" and state != "retired":
-                state = "retired"
+            id_do_patrimonio = ler_inteiro(dados, "asset_id", 1)
+            patrimonio = obter_banco().execute("SELECT * FROM assets WHERE id=? AND item_id=?", (id_do_patrimonio, item_id)).fetchone()
+            if not patrimonio:
+                raise ErroDaAplicacao("Equipamento não encontrado.", 404)
+            origem = patrimonio["location_id"]
+            situacao = patrimonio["state"]
+            prazo = None
+            if tipo in ("loan", "out") and situacao == "available":
+                if not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (origem,)).fetchone()[0]:
+                    raise ErroDaAplicacao("Equipamento em local indisponível não pode ser entregue para uso.", 409)
+                if not responsavel:
+                    raise ErroDaAplicacao("Informe o responsável pelo equipamento.")
+                situacao = "in_use"
+                prazo = validar_prazo_devolucao(dados)
+            elif tipo == "return" and situacao == "in_use":
+                situacao, destino = "available", validar_localizacao(dados.get("destination_id"))
+            elif tipo == "transfer" and situacao == "available":
+                destino = validar_localizacao(dados.get("destination_id"))
+                if origem == destino:
+                    raise ErroDaAplicacao("Origem e destino devem ser diferentes.")
+            elif tipo == "maintenance" and situacao in ("available", "in_use"):
+                situacao, destino = "maintenance", validar_localizacao(dados.get("destination_id"))
+            elif tipo == "restore" and situacao == "maintenance":
+                situacao, destino = "available", validar_localizacao(dados.get("destination_id"))
+            elif tipo == "retire" and situacao != "retired":
+                situacao = "retired"
             else:
-                raise Problem("O estado atual do equipamento não permite esta movimentação.", 409)
-            db().execute("UPDATE assets SET state=?,location_id=?,assignee=?,due_date=?,condition=? WHERE id=?", (state, destination if destination is not None else source, assignee if state == "in_use" else "", deadline,
-                         text(data, "condition", 100, default=asset["condition"]), asset_id))
-            record_movement(item_id, kind, 1, reason, source, destination, asset_id, assignee, ticket_id)
-    db().execute("UPDATE items SET updated_at=? WHERE id=?", (now(), item_id))
-    reconcile_alert(item_id)
+                raise ErroDaAplicacao("O estado atual do equipamento não permite esta movimentação.", 409)
+            obter_banco().execute(
+                "UPDATE assets SET state=?,location_id=?,assignee=?,due_date=?,condition=? WHERE id=?",
+                (situacao, destino if destino is not None else origem, responsavel if situacao == "in_use" else "", prazo,
+                 ler_texto(dados, "condition", 100, padrao=patrimonio["condition"]), id_do_patrimonio),
+            )
+            registrar_movimentacao(item_id, tipo, 1, motivo, origem, destino, id_do_patrimonio, responsavel, chamado_id)
+    obter_banco().execute("UPDATE items SET updated_at=? WHERE id=?", (agora_utc(), item_id))
+    atualizar_alerta_de_estoque(item_id)
     return {"message": "Movimentação registrada."}, 201

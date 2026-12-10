@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 from flask import g, current_app
 
 
-def now():
+def agora_utc():
+    """Retorna a data e hora atuais em UTC no formato ISO 8601."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-SCHEMA = """
+ESQUEMA_BANCO = """
 CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
  name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL
@@ -100,47 +101,52 @@ PRAGMA user_version=1;
 """
 
 
-def connect(path):
-    connection = sqlite3.connect(path, timeout=15, isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys=ON")
-    connection.execute("PRAGMA busy_timeout=15000")
-    return connection
+def conectar_banco(caminho):
+    """Abre o SQLite com chaves estrangeiras e espera por bloqueios curtos."""
+    conexao = sqlite3.connect(caminho, timeout=15, isolation_level=None)
+    conexao.row_factory = sqlite3.Row
+    conexao.execute("PRAGMA foreign_keys=ON")
+    conexao.execute("PRAGMA busy_timeout=15000")
+    return conexao
 
 
-def init_db(path):
-    with closing(connect(path)) as connection:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+def inicializar_banco(caminho):
+    """Cria tabelas e índices e garante a localização inicial do inventário."""
+    with closing(conectar_banco(caminho)) as conexao:
+        versao = conexao.execute("PRAGMA user_version").fetchone()[0]
+        if versao not in (0, 1):
             raise RuntimeError("Versão de banco incompatível; não inicializado.")
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.executescript(SCHEMA)
-        connection.execute(
+        conexao.execute("PRAGMA journal_mode=WAL")
+        conexao.executescript(ESQUEMA_BANCO)
+        conexao.execute(
             "INSERT INTO locations(name,parent_id,usable,created_at) "
             "SELECT 'Sala de TI',NULL,1,? WHERE NOT EXISTS (SELECT 1 FROM locations)",
-            (now(),),
+            (agora_utc(),),
         )
 
 
-def db():
+def obter_banco():
+    """Retorna a conexão SQLite associada à requisição atual do Flask."""
     if "db" not in g:
-        g.db = connect(current_app.config["DATABASE"])
+        g.db = conectar_banco(current_app.config["DATABASE"])
     return g.db
 
 
-def close_db(_=None):
-    connection = g.pop("db", None)
-    if connection:
-        connection.close()
+def fechar_banco(_=None):
+    """Fecha a conexão da requisição ao encerrar o contexto do Flask."""
+    conexao = g.pop("db", None)
+    if conexao:
+        conexao.close()
 
 
 @contextmanager
-def transaction(connection=None):
-    connection = connection or db()
-    connection.execute("BEGIN IMMEDIATE")
+def transacao(conexao=None):
+    """Executa operações de escrita juntas e desfaz tudo se alguma falhar."""
+    conexao = conexao or obter_banco()
+    conexao.execute("BEGIN IMMEDIATE")
     try:
-        yield connection
-        connection.execute("COMMIT")
+        yield conexao
+        conexao.execute("COMMIT")
     except BaseException:
-        connection.execute("ROLLBACK")
+        conexao.execute("ROLLBACK")
         raise

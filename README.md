@@ -48,9 +48,9 @@ O mínimo é consolidado por variante em todas as localizações utilizáveis. O
 
 ## Identificação por foto
 
-Com `GROQ_API_KEY` no ambiente privado, a identificação usa a Groq e envia a foto ao modelo de visão configurado em `GROQ_MODEL` (padrão `qwen/qwen3.8-27b`). A Groq localiza o equipamento na foto. O inventário refina o contorno com OpenCV, recorta a foto real e aplica um fundo claro.
+Com `GROQ_API_KEY` no ambiente privado, a identificação usa a Groq e envia a foto ao modelo de visão configurado em `GROQ_MODEL` (padrão `qwen/qwen3.8-27b`). Sem essa chave, a análise por IA pode usar a OpenAI conforme a configuração. A análise visual por IA é opcional e separada do tratamento de capa.
 
-O catálogo exibe um cartão por item com capa, nome, código e saldo. Com a chave de IA configurada, a opção **Preparar capa com a primeira foto** usa a Groq para orientar o recorte. Se apenas a OpenAI estiver configurada, usa o serviço de edição de imagens dela. Essa chamada tem cobrança própria. Desmarque a opção antes do envio para usar somente a foto. A ficha técnica permite abrir a foto original e gerar a capa posteriormente para um item que já tenha foto. A geração reutiliza o resultado da mesma foto. Em caso de falha, o cadastro pode seguir com a foto enviada. O modelo de edição pode ser definido em `OPENAI_IMAGE_MODEL`.
+O tratamento de capa é automático, gratuito e executado no servidor com o modelo local ISNet via `rembg`/ONNX Runtime. Ele remove o fundo e compõe a foto real sobre um fundo claro; não redesenha o equipamento. A primeira execução baixa os pesos do modelo uma vez para `DATA_DIR/image-models`; as próximas usam os arquivos locais. É necessário acesso à internet somente para essa primeira transferência. A instalação normal de dependências (`CONFIGURAR.cmd`) instala o runtime de CPU. No cadastro, **Preparar capa automaticamente** vem marcado; desmarque se não quiser gerar a capa. A foto original continua preservada na galeria. Em caso de falha, o cadastro segue com a foto original.
 
 Copie `.env.example` para `.env` e configure `OPENAI_API_KEY`. `OPENAI_MODEL` é configurável e vem sugerido como `gpt-5.4-mini`. O acesso depende de uma conta de API habilitada e com créditos; não foi feita nenhuma chamada paga durante a implementação.
 

@@ -1,51 +1,111 @@
-const {chromium}=require('playwright');
-const assert=require('node:assert/strict');
-const {spawn}=require('node:child_process');
-const path=require('node:path');
-(async()=>{
- const root=path.resolve('inventario-ti');
- const srv=spawn(process.env.CATALOG_PYTHON,[path.join(__dirname,'catalog-preview.py')],{cwd:root,windowsHide:true,env:{...process.env,PYTHONPATH:[root,path.join(root,'.dependencies')].join(';')},stdio:['ignore','ignore','inherit']});
- let browser;
- try{
-  const base='http://127.0.0.1:8794';
-  for(let i=0;i<40;i++){if(srv.exitCode!==null)throw Error('Servidor indisponível');if(await fetch(base+'/health').then(r=>r.ok).catch(()=>false))break;await new Promise(r=>setTimeout(r,250));}
-  browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
-  const p=await browser.newPage({viewport:{width:1280,height:800}});
-  p.setDefaultTimeout(6000);
-  await p.goto(base);
-  await p.locator('#name-label input').fill('Teste de catálogo');
-  await p.locator('[name=username]').fill('qa-catalogo');
-  await p.locator('[name=password]').fill('temporaria-para-teste');
-  await p.locator('[name=password_confirm]').fill('temporaria-para-teste');
-  await p.locator('#auth-submit').click();
-  await p.getByRole('button',{name:'Preencher manualmente'}).click();
-  await p.getByLabel('Nome técnico').fill('Equipamento de teste');
-  await p.getByLabel('Categoria',{exact:true}).fill('Rede');
-  await p.getByRole('button',{name:'Continuar'}).click();
-  await p.getByLabel('Conferi a identificação').check();
-  await p.getByRole('button',{name:'Confirmar cadastro'}).click();
-  await p.getByRole('button',{name:'Ficha técnica'}).click();
-  await p.getByRole('button',{name:'Editar cadastro'}).click();
-  const photo=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=120;c.height=80;return c.toDataURL().split(',')[1]});
-  await p.locator('#photo-input').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
-  await p.getByText('Ilustração pronta.',{exact:false}).waitFor();
-  await p.getByRole('button',{name:'Continuar'}).click();
-  await p.getByRole('button',{name:'Salvar alterações'}).click();
-  await p.getByRole('button',{name:'Ficha técnica'}).click();
-  await p.getByText('Ver foto original').click();
-  const original=p.locator('.catalog-original img');
-  await original.evaluate(img=>img.decode());
-  const src=await original.getAttribute('src');
-  await p.getByRole('button',{name:'Fechar janela'}).click();
-  await p.locator('nav [data-view=inventory]').click();
-  const card=p.locator('.product-card');
-  await card.getByText('Ilustração IA').waitFor();
-  await card.locator('img').evaluate(img=>img.decode());
-  assert.notEqual(await card.locator('img').getAttribute('src'),src);
-  await p.setViewportSize({width:360,height:800});
-  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  await card.getByRole('button',{name:'Equipamento de teste'}).click();
-  await p.getByRole('button',{name:'Ficha técnica'}).click();
-  console.log('Confirmados no navegador: edição de cadastro antigo, upload, capa automática simulada, foto original independente e cartão em tela de 360 px.');
- }finally{if(browser)await browser.close();srv.kill();}
-})().catch(e=>{console.error(e);process.exitCode=1;});
+const { chromium: automacaoDoNavegador } = require('playwright');
+const verificar = require('node:assert/strict');
+const { spawn: iniciarProcesso } = require('node:child_process');
+const caminhos = require('node:path');
+
+// Executa o catálogo simulado para conferir edição, fotos e adaptação móvel.
+(async () => {
+  const diretorioDoCatalogo = caminhos.resolve('inventario-ti');
+  const servidor = iniciarProcesso(
+    process.env.CATALOG_PYTHON,
+    [caminhos.join(__dirname, 'catalog-preview.py')],
+    {
+      cwd: diretorioDoCatalogo,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        PYTHONPATH: [
+          diretorioDoCatalogo,
+          caminhos.join(diretorioDoCatalogo, '.dependencies'),
+        ].join(';'),
+      },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
+
+  let navegador;
+  try {
+    const enderecoBase = 'http://127.0.0.1:8794';
+
+    // Aguarda o servidor de teste ficar disponível antes de abrir o navegador.
+    for (let tentativa = 0; tentativa < 40; tentativa += 1) {
+      if (servidor.exitCode !== null) throw Error('Servidor indisponível');
+      const servidorPronto = await fetch(`${enderecoBase}/health`)
+        .then(resposta => resposta.ok)
+        .catch(() => false);
+      if (servidorPronto) break;
+      await new Promise(aguardar => setTimeout(aguardar, 250));
+    }
+
+    navegador = await automacaoDoNavegador.launch({
+      executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+      headless: true,
+    });
+    const pagina = await navegador.newPage({ viewport: { width: 1280, height: 800 } });
+    pagina.setDefaultTimeout(6000);
+    await pagina.goto(enderecoBase);
+
+    await pagina.locator('#name-label input').fill('Teste de catálogo');
+    await pagina.locator('[name=username]').fill('qa-catalogo');
+    await pagina.locator('[name=password]').fill('temporaria-para-teste');
+    await pagina.locator('[name=password_confirm]').fill('temporaria-para-teste');
+    await pagina.locator('#auth-submit').click();
+
+    await pagina.getByRole('button', { name: 'Preencher manualmente' }).click();
+    await pagina.getByLabel('Nome técnico').fill('Equipamento de teste');
+    await pagina.getByLabel('Categoria', { exact: true }).fill('Rede');
+    await pagina.getByRole('button', { name: 'Continuar' }).click();
+    await pagina.getByLabel('Conferi a identificação').check();
+    await pagina.getByRole('button', { name: 'Confirmar cadastro' }).click();
+
+    // Simula uma foto curta para percorrer o tratamento sem depender de arquivo externo.
+    await pagina.getByRole('button', { name: 'Ficha técnica' }).click();
+    await pagina.getByRole('button', { name: 'Editar cadastro' }).click();
+    const fotoEmBase64 = await pagina.evaluate(() => {
+      const telaDeDesenho = document.createElement('canvas');
+      telaDeDesenho.width = 120;
+      telaDeDesenho.height = 80;
+      return telaDeDesenho.toDataURL().split(',')[1];
+    });
+    await pagina.locator('#photo-input').setInputFiles({
+      name: 'teste.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(fotoEmBase64, 'base64'),
+    });
+    await pagina.getByText('Ilustração pronta.', { exact: false }).waitFor();
+    await pagina.getByRole('button', { name: 'Continuar' }).click();
+    await pagina.getByRole('button', { name: 'Salvar alterações' }).click();
+
+    await pagina.getByRole('button', { name: 'Ficha técnica' }).click();
+    await pagina.getByText('Ver foto original').click();
+    const fotoOriginal = pagina.locator('.catalog-original img');
+    await fotoOriginal.evaluate(imagem => imagem.decode());
+    const enderecoDaFotoOriginal = await fotoOriginal.getAttribute('src');
+    await pagina.getByRole('button', { name: 'Fechar janela' }).click();
+
+    await pagina.locator('nav [data-view=inventory]').click();
+    const cartaoDoItem = pagina.locator('.product-card');
+    await cartaoDoItem.getByText('Ilustração IA').waitFor();
+    await cartaoDoItem.locator('img').evaluate(imagem => imagem.decode());
+    verificar.notEqual(
+      await cartaoDoItem.locator('img').getAttribute('src'),
+      enderecoDaFotoOriginal,
+    );
+
+    // Confirma que o cartão permanece dentro da largura de um celular estreito.
+    await pagina.setViewportSize({ width: 360, height: 800 });
+    verificar.ok(await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await cartaoDoItem.getByRole('button', { name: 'Equipamento de teste' }).click();
+    await pagina.getByRole('button', { name: 'Ficha técnica' }).click();
+
+    console.log(
+      'Confirmados no navegador: edição, upload, capa simulada, foto original independente e cartão em tela de 360 px.',
+    );
+  } finally {
+    if (navegador) await navegador.close();
+    servidor.kill();
+  }
+})().catch(erro => {
+  console.error(erro);
+  process.exitCode = 1;
+});
