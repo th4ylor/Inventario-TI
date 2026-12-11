@@ -75,7 +75,7 @@ def create_app(configuracoes_sobrescritas=None):
         "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""),
         "OPENAI_MODEL": os.environ.get("OPENAI_MODEL", "gpt-5.4-mini"),
         "PHOTO_CUTOUT_MODEL": os.environ.get(
-            "PHOTO_CUTOUT_MODEL", "isnet-general-use"
+            "PHOTO_CUTOUT_MODEL", "u2netp"
         ),
         "SMTP_HOST": os.environ.get("SMTP_HOST", ""),
         "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
@@ -433,4 +433,5 @@ def create_app(configuracoes_sobrescritas=None):
         registrar_auditoria("user_changed", user_id, {"role": perfil, "active": ativo})
         return {"message": "Usuário atualizado; sessões anteriores revogadas."}
 
+    illustration.aquecer_modelo_em_segundo_plano(aplicacao)
     return aplicacao

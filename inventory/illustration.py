@@ -14,6 +14,7 @@ from .security import ErroDaAplicacao
 _sessoes_modelo = {}
 _trava_sessoes = threading.Lock()
 _trava_inferencia = threading.Lock()
+_aquecimentos_em_andamento = set()
 
 
 def recorte_automatico_disponivel():
@@ -30,7 +31,7 @@ def _obter_sessao_do_modelo():
 
     diretorio_modelos = Path(current_app.config["DATA_DIR"]) / "image-models"
     diretorio_modelos.mkdir(parents=True, exist_ok=True)
-    nome_modelo = current_app.config.get("PHOTO_CUTOUT_MODEL", "isnet-general-use")
+    nome_modelo = current_app.config.get("PHOTO_CUTOUT_MODEL", "u2netp")
     chave_cache = (str(diretorio_modelos.resolve()), nome_modelo)
     with _trava_sessoes:
         sessao_modelo = _sessoes_modelo.get(chave_cache)
@@ -44,12 +45,48 @@ def _obter_sessao_do_modelo():
     return sessao_modelo
 
 
+def aquecer_modelo_em_segundo_plano(aplicacao):
+    """Carrega os pesos do rembg antes do primeiro pedido de capa."""
+    if aplicacao.config.get("TESTING"):
+        return
+
+    diretorio_modelos = Path(aplicacao.config["DATA_DIR"]) / "image-models"
+    nome_modelo = aplicacao.config.get("PHOTO_CUTOUT_MODEL", "u2netp")
+    chave_cache = (str(diretorio_modelos.resolve()), nome_modelo)
+    with _trava_sessoes:
+        if chave_cache in _sessoes_modelo or chave_cache in _aquecimentos_em_andamento:
+            return
+        _aquecimentos_em_andamento.add(chave_cache)
+
+    def aquecer():
+        try:
+            with aplicacao.app_context():
+                _obter_sessao_do_modelo()
+                aplicacao.logger.info("Modelo de recorte %s pronto.", nome_modelo)
+        except Exception:
+            aplicacao.logger.exception("Não foi possível aquecer o modelo de recorte %s.", nome_modelo)
+        finally:
+            with _trava_sessoes:
+                _aquecimentos_em_andamento.discard(chave_cache)
+
+    threading.Thread(target=aquecer, name="rembg-model-warmup", daemon=True).start()
+
+
 def preparar_foto_de_catalogo(bytes_da_foto):
     """Remove o fundo localmente e mantém os pixels originais do equipamento."""
     if not recorte_automatico_disponivel():
         raise ErroDaAplicacao("O recorte automático não está instalado neste servidor.", 503)
 
     from rembg import remove
+
+    # As capas são renderizadas em 900×900; processar originais de 2400 px
+    # custa mais CPU e memória sem melhorar o tamanho final exibido.
+    with Image.open(io.BytesIO(bytes_da_foto)) as imagem_original:
+        imagem_reduzida = imagem_original.convert("RGB")
+        imagem_reduzida.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+        buffer_reduzido = io.BytesIO()
+        imagem_reduzida.save(buffer_reduzido, "JPEG", quality=92)
+    bytes_da_foto = buffer_reduzido.getvalue()
 
     sessao_modelo = _obter_sessao_do_modelo()
     with _trava_inferencia:
