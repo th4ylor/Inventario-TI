@@ -503,8 +503,8 @@ async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
 
 function montar_secao_de_fotos(item) {
  return `<section class="photo-zone"><div class="photo-preview" id="photo-preview">${item?.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+(item.cover_id||item.photo_id)))}" alt="Imagem atual do catálogo">`:criar_icone_svg('camera')}</div><div class="photo-controls"><label class="file-button">${criar_icone_svg('camera')} Anexar fotos<input id="photo-input" multiple type="file" accept="image/*"></label> <label class="file-button mobile-capture">Tirar foto<input id="camera-input" type="file" accept="image/*" capture="environment"></label>
- ${estado.recursos.vision?'<button class="text-button" id="analyze-photo" type="button" disabled>Sugerir dados com IA</button>':''}
- ${estado.recursos.illustration&&!item?.photo_id?'<label class="check-label"><input id="auto-cover" type="checkbox" checked>Preparar capa automaticamente</label>':''}<p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será mantida e usada para preparar a capa do catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div><div id="ai-resultado" hidden class="notice" role="status" aria-live="polite"></div>`;
+ ${estado.recursos.vision?'<button class="text-button" id="analyze-photo" type="button" disabled>Sugerir dados com IA</button><div id="ai-resultado" hidden class="notice" role="status" aria-live="polite"></div>':''}
+ ${estado.recursos.illustration&&!item?.photo_id?'<label class="check-label"><input id="auto-cover" type="checkbox">Preparar capa automaticamente (opcional)</label>':''}<p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será mantida e usada para preparar a capa do catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div>`;
 }
 function montar_html_do_formulario_de_item(item = null) {
  const categorias = [...new Set(['Rede','Periféricos','Computadores','Armazenamento','Energia','Impressão','Outros',...estado.resumo.categories])];
@@ -660,8 +660,10 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
     const falhas=[];
     for (const arquivo of arquivos) {
      try {
-      estadoDaFoto.textContent='Anexando '+arquivo.name+'…';
-      const resultado=await chamar_api('/photos',{method:'POST',data:{data_url:await preparar_imagem(arquivo)}});
+      estadoDaFoto.textContent='Preparando foto no celular…';
+      const data_url=await preparar_imagem(arquivo);
+      estadoDaFoto.textContent='Enviando foto…';
+      const resultado=await chamar_api('/photos',{method:'POST',data:{data_url}});
       fotosAnexadas.push(resultado.id);
       idDaFoto ||= resultado.id;
       const thumb=document.createElement('img');
@@ -690,9 +692,29 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
    botaoDeAnalise.innerHTML='<span class="ai-spinner" aria-hidden="true"></span> Analisando…';
    botaoDeAnalise.setAttribute('aria-busy','true');
    avisoDaAnalise.hidden=false; avisoDaAnalise.className='notice ai-progress'; avisoDaAnalise.setAttribute('role','status');
-   avisoDaAnalise.innerHTML='<span class="ai-spinner" aria-hidden="true"></span><span><strong>Analisando a foto…</strong> A IA está preparando sugestões. Aguarde nesta janela; o botão ficará bloqueado até a conclusão.</span>';
+   avisoDaAnalise.innerHTML='<span class="ai-spinner" aria-hidden="true"></span><span><strong>Solicitação iniciada.</strong> Preparando a análise…</span>';
+   avisoDaAnalise.scrollIntoView({behavior:'smooth',block:'nearest'});
    try {
-    const {draft: sugestao}=await chamar_api('/photos/'+idDaFoto+'/analyze',{method:'POST',data:{}});
+    await new Promise(resolver=>requestAnimationFrame(()=>resolver()));
+    let resultadoDaAnalise=await chamar_api('/photos/'+idDaFoto+'/analyze',{method:'POST',data:{}});
+    const limiteDeEspera=Date.now()+120000;
+    let falhasDeConsulta=0;
+    while(resultadoDaAnalise.status==='processing'&&Date.now()<limiteDeEspera){
+     const segundos=resultadoDaAnalise.elapsed_seconds||0;
+     avisoDaAnalise.innerHTML=`<span class="ai-spinner" aria-hidden="true"></span><span><strong>Analisando a foto…</strong> A solicitação foi recebida pelo servidor.${segundos?` (${segundos}s)`:''} Você pode continuar nesta janela.</span>`;
+     await new Promise(resolver=>setTimeout(resolver,1200));
+     try {
+      resultadoDaAnalise=await chamar_api('/photos/'+idDaFoto+'/analysis');
+      falhasDeConsulta=0;
+     } catch(erro) {
+      falhasDeConsulta++;
+      if(falhasDeConsulta>=3)throw new Error('A análise continua no servidor, mas a conexão caiu. Você pode tocar novamente para consultar o mesmo pedido.');
+      avisoDaAnalise.innerHTML='<span class="ai-spinner" aria-hidden="true"></span><span><strong>Reconectando…</strong> O servidor ainda está processando sua foto.</span>';
+     }
+    }
+    if(resultadoDaAnalise.status==='processing')throw new Error('A análise ainda está em andamento. Aguarde um pouco e tente consultar novamente.');
+    if(resultadoDaAnalise.status==='failed')throw new Error(resultadoDaAnalise.error||'A análise não foi concluída. Tente novamente.');
+    const sugestao=resultadoDaAnalise.draft;
     for(const campo of ['name','category','manufacturer','model','specifications']){
      if(sugestao[campo]&&!form.elements[campo].value)form.elements[campo].value=sugestao[campo];
     }
@@ -712,7 +734,7 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
     avisoDaAnalise.className='notice ai-error'; avisoDaAnalise.setAttribute('role','alert');
     avisoDaAnalise.innerHTML=`<strong>Não foi possível obter a sugestão.</strong> ${escapar_html(erro.message)} Você pode tentar novamente.`;
    }
-   finally {emProcessamento=false;botaoDeAnalise.disabled=false;next.disabled=false;desativarCamposDeFoto(false);botaoDeAnalise.textContent='Sugerir dados com IA';botaoDeAnalise.removeAttribute('aria-busy');}
+   finally {emProcessamento=false;botaoDeAnalise.disabled=!idDaFoto;next.disabled=false;desativarCamposDeFoto(false);botaoDeAnalise.textContent='Sugerir dados com IA';botaoDeAnalise.removeAttribute('aria-busy');}
   }));
   if(iniciarPelaFoto)campoDeFoto.click();
  }
@@ -768,7 +790,7 @@ async function preparar_imagem(arquivo) {
   }
   if (imagemDecodificada.width*imagemDecodificada.height>50_000_000) throw new Error('Imagem muito grande. Use uma resolução menor.');
   // Reduz a resolução máxima para limitar o tamanho enviado ao servidor.
-  const escala = Math.min(1,2200/Math.max(imagemDecodificada.width,imagemDecodificada.height));
+  const escala = Math.min(1,1800/Math.max(imagemDecodificada.width,imagemDecodificada.height));
   const telaDeDesenho = document.createElement('canvas');
   telaDeDesenho.width = Math.max(1,Math.round(imagemDecodificada.width*escala));
   telaDeDesenho.height = Math.max(1,Math.round(imagemDecodificada.height*escala));
@@ -776,7 +798,13 @@ async function preparar_imagem(arquivo) {
   contexto.fillStyle = '#fff';
   contexto.fillRect(0,0,telaDeDesenho.width,telaDeDesenho.height);
   contexto.drawImage(imagemDecodificada,0,0,telaDeDesenho.width,telaDeDesenho.height);
-  return telaDeDesenho.toDataURL('image/jpeg',.9);
+  const blobDaImagem=await new Promise((resolver,rejeitar)=>telaDeDesenho.toBlob(blob=>blob?resolver(blob):rejeitar(new Error('Não foi possível preparar a foto.')), 'image/jpeg',.84));
+  return await new Promise((resolver,rejeitar)=>{
+   const leitor=new FileReader();
+   leitor.onload=()=>resolver(leitor.result);
+   leitor.onerror=()=>rejeitar(new Error('Não foi possível ler a foto preparada.'));
+   leitor.readAsDataURL(blobDaImagem);
+  });
  } finally {
   imagemDecodificada?.close?.();
   if (enderecoTemporario) URL.revokeObjectURL(enderecoTemporario);

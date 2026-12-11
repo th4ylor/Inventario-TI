@@ -368,7 +368,12 @@ def create_app(configuracoes_sobrescritas=None):
     @aplicacao.post("/api/photos/<photo_id>/analyze")
     def analisar_foto_api(photo_id):
         exigir_permissao("write")
-        return vision.analisar_foto(photo_id)
+        return vision.analisar_foto(photo_id, g.actor["id"])
+
+    @aplicacao.get("/api/photos/<photo_id>/analysis")
+    def consultar_analise_api(photo_id):
+        exigir_permissao("write")
+        return vision.consultar_analise(photo_id)
 
     @aplicacao.get("/api/items/<int:item_id>/qr")
     def gerar_codigo_qr(item_id):

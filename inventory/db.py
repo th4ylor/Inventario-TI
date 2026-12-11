@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS illustrations (
 );
 CREATE TABLE IF NOT EXISTS analyses (
  photo_id TEXT PRIMARY KEY REFERENCES photos(id), status TEXT NOT NULL,
- started_at INTEGER NOT NULL, result TEXT, model TEXT NOT NULL
+ started_at INTEGER NOT NULL, result TEXT, model TEXT NOT NULL, error TEXT
 );
 CREATE TABLE IF NOT EXISTS items (
  id INTEGER PRIMARY KEY, sku TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -118,6 +118,11 @@ def inicializar_banco(caminho):
             raise RuntimeError("Versão de banco incompatível; não inicializado.")
         conexao.execute("PRAGMA journal_mode=WAL")
         conexao.executescript(ESQUEMA_BANCO)
+        colunas_de_analise = {
+            coluna[1] for coluna in conexao.execute("PRAGMA table_info(analyses)")
+        }
+        if "error" not in colunas_de_analise:
+            conexao.execute("ALTER TABLE analyses ADD COLUMN error TEXT")
         conexao.execute(
             "INSERT INTO locations(name,parent_id,usable,created_at) "
             "SELECT 'Sala de TI',NULL,1,? WHERE NOT EXISTS (SELECT 1 FROM locations)",

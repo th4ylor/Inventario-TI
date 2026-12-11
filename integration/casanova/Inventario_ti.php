@@ -34,7 +34,7 @@ class Inventario_ti
             return;
         }
         $caminho = explode('?', $recurso, 2)[0];
-        $padraoDeLeitura = '~^/api/(session|summary|locations|items(?:/[1-9][0-9]*(?:/qr)?)?|movements|lookup|alerts|photos/[a-f0-9]{32}|export)$~D';
+        $padraoDeLeitura = '~^/api/(session|summary|locations|items(?:/[1-9][0-9]*(?:/qr)?)?|movements|lookup|alerts|photos/[a-f0-9]{32}(?:/analysis)?|export)$~D';
         $padraoDeEnvio = '~^/api/(items(?:/[1-9][0-9]*/movements)?|locations|photos(?:/[a-f0-9]{32}/(?:analyze|illustrate))?|alerts/[1-9][0-9]*/acknowledge)$~D';
         $padraoDeAlteracao = '~^/api/items/[1-9][0-9]*$~D';
         $padrao = $metodo === 'GET' ? $padraoDeLeitura : ($metodo === 'POST' ? $padraoDeEnvio : $padraoDeAlteracao);
