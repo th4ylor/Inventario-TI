@@ -27,7 +27,7 @@ def copiar_arquivos_da_integracao():
     for origem, destino in arquivos_para_copiar:
         shutil.copyfile(origem, destino)
 
-    for nome_do_recurso in ("app.js", "app.css", "mark.svg"):
+    for nome_do_recurso in ("app.js", "app.css", "liquid-glass.js", "mark.svg"):
         shutil.copyfile(RAIZ_DO_PROJETO / "web" / nome_do_recurso, DIRETORIO_DOS_RECURSOS / nome_do_recurso)
 
 

@@ -121,4 +121,5 @@ def gerar_capa_fotografica(photo_id, capa_anterior=None):
     except Exception as error:
         (folder / filename).unlink(missing_ok=True)
         obter_banco().execute("UPDATE illustrations SET lease=NULL WHERE photo_id=? AND lease=?", (photo_id, token))
-        raise ErroDaAplicacao("Não foi possível preparar a capa. A foto original continua disponível.", 502) from error
+        current_app.logger.exception("Falha ao preparar a capa da foto %s", photo_id)
+        return {"cover_id": photo_id, "fallback": True}

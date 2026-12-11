@@ -249,10 +249,13 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.enviar_requisicao(f'/api/items/{item}', {'photo_id':photo}, metodo='PATCH').status_code, 200)
         endpoint = f'/api/photos/{photo}/illustrate'
         self.assertEqual(self.enviar_requisicao(endpoint, {}).status_code, 503)
-        self.aplicacao.config['OPENAI_API_KEY'] = 'test'
-        with patch('inventory.illustration.edit_image', return_value=b'invalid'):
-            self.assertEqual(self.enviar_requisicao(endpoint, {}).status_code, 502)
-        with patch('inventory.illustration.edit_image', return_value=raw) as provider:
+        with patch('inventory.illustration.recorte_automatico_disponivel', return_value=True), \
+                patch('inventory.illustration.preparar_foto_de_catalogo', side_effect=ValueError('imagem inválida')):
+            fallback = self.enviar_requisicao(endpoint, {})
+            self.assertEqual(fallback.status_code, 200)
+            self.assertEqual(fallback.json, {'cover_id': photo, 'fallback': True})
+        with patch('inventory.illustration.recorte_automatico_disponivel', return_value=True), \
+                patch('inventory.illustration.preparar_foto_de_catalogo', return_value=raw) as provider:
             cover = self.enviar_requisicao(endpoint, {}).json['cover_id']
             self.assertEqual(self.enviar_requisicao(endpoint, {}).json['cover_id'], cover)
             provider.assert_called_once()
@@ -260,6 +263,12 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual((record['photo_id'],record['cover_id']), (photo,cover))
         self.assertNotEqual(photo, cover)
         self.assertEqual(self.aplicacao.test_client().get('/api/photos/'+cover).status_code, 401)
+
+    def test_css_legado_continua_disponivel_para_paginas_em_cache(self):
+        response = self.cliente.get('/app.css')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'text/css')
+        response.close()
 
     def test_analise_de_ia_nao_altera_inventario_e_reutiliza_resultado(self):
         stream=io.BytesIO();Image.new('RGB',(50,50)).save(stream,format='JPEG')

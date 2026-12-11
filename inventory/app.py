@@ -147,6 +147,10 @@ def create_app(configuracoes_sobrescritas=None):
     def mostrar_pagina_inicial():
         return send_from_directory(RAIZ_DO_PROJETO / "web", "index.html")
 
+    @aplicacao.get("/app.css")
+    def servir_css_legado():
+        return send_from_directory(RAIZ_DO_PROJETO / "web", "app.css", mimetype="text/css")
+
     @aplicacao.get("/health")
     def verificar_status_servidor():
         obter_banco().execute("SELECT 1")

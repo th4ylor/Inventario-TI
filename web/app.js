@@ -675,7 +675,9 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
      estadoDaFoto.textContent='Preparando capa automaticamente no servidor…';
      const capa=await chamar_api('/photos/'+idDaFoto+'/illustrate',{method:'POST',data:{}});
      consultar_elemento('#photo-preview',form).innerHTML=`<img src="${escapar_html(montar_url_da_api('/photos/'+capa.cover_id))}" alt="Capa do catálogo">`;
-     estadoDaFoto.textContent=fotosAnexadas.length+' foto(s) anexada(s). A primeira foi preparada como capa; as originais continuam na galeria.';
+     estadoDaFoto.textContent=capa.fallback
+      ?fotosAnexadas.length+' foto(s) anexada(s). Não foi possível preparar a capa; a foto original será usada.'
+      :fotosAnexadas.length+' foto(s) anexada(s). A primeira foi preparada como capa; as originais continuam na galeria.';
     }
    } catch(erro) { estadoDaFoto.textContent=erro.message; }
    finally {seletorDeArquivo.value='';emProcessamento=false; desativarCamposDeFoto(false); next.disabled=false; if(botaoDeAnalise) botaoDeAnalise.disabled=!idDaFoto;}
