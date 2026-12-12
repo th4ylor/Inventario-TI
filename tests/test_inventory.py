@@ -249,13 +249,12 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.enviar_requisicao(f'/api/items/{item}', {'photo_id':photo}, metodo='PATCH').status_code, 200)
         endpoint = f'/api/photos/{photo}/illustrate'
         self.assertEqual(self.enviar_requisicao(endpoint, {}).status_code, 503)
-        with patch('inventory.illustration.recorte_automatico_disponivel', return_value=True), \
-                patch('inventory.illustration.preparar_foto_de_catalogo', side_effect=ValueError('imagem inválida')):
-            fallback = self.enviar_requisicao(endpoint, {})
-            self.assertEqual(fallback.status_code, 200)
-            self.assertEqual(fallback.json, {'cover_id': photo, 'fallback': True})
-        with patch('inventory.illustration.recorte_automatico_disponivel', return_value=True), \
-                patch('inventory.illustration.preparar_foto_de_catalogo', return_value=raw) as provider:
+        with patch('inventory.illustration.gemini_disponivel', return_value=True), \
+                patch('inventory.illustration._solicitar_capa_ao_gemini', side_effect=RuntimeError('falha simulada')):
+            falha = self.enviar_requisicao(endpoint, {})
+            self.assertEqual(falha.status_code, 502)
+        with patch('inventory.illustration.gemini_disponivel', return_value=True), \
+                patch('inventory.illustration._solicitar_capa_ao_gemini', return_value=raw) as provider:
             cover = self.enviar_requisicao(endpoint, {}).json['cover_id']
             self.assertEqual(self.enviar_requisicao(endpoint, {}).json['cover_id'], cover)
             provider.assert_called_once()

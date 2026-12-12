@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import sqlite3
-import time
 import uuid
 import warnings
 from pathlib import Path
@@ -72,11 +71,13 @@ def create_app(configuracoes_sobrescritas=None):
         ),
         "GROQ_API_KEY": os.getenv("GROQ_API_KEY", ""),
         "GROQ_MODEL": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+        "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", ""),
+        "GEMINI_IMAGE_MODEL": os.environ.get(
+            "GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image"
+        ),
+        "GEMINI_IMAGE_TIMEOUT": int(os.environ.get("GEMINI_IMAGE_TIMEOUT", "120")),
         "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""),
         "OPENAI_MODEL": os.environ.get("OPENAI_MODEL", "gpt-5.4-mini"),
-        "PHOTO_CUTOUT_MODEL": os.environ.get(
-            "PHOTO_CUTOUT_MODEL", "u2netp"
-        ),
         "SMTP_HOST": os.environ.get("SMTP_HOST", ""),
         "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
         "SMTP_SECURITY": os.environ.get("SMTP_SECURITY", "starttls"),
@@ -191,7 +192,7 @@ def create_app(configuracoes_sobrescritas=None):
     @aplicacao.get("/api/session")
     def consultar_usuario_atual():
         return {"user": g.actor, "csrf": obter_token_csrf() if g.actor["source"] == "local" else None,
-                "features": {"gallery": True, "vision": bool(aplicacao.config["GROQ_API_KEY"] or aplicacao.config["OPENAI_API_KEY"]), "illustration": illustration.recorte_automatico_disponivel(), "email": bool(aplicacao.config["SMTP_HOST"] and aplicacao.config["ALERT_FROM"] and aplicacao.config["ALERT_TO"]), "integration": aplicacao.config["INTEGRATION_ENABLED"]},
+                "features": {"gallery": True, "vision": bool(aplicacao.config["GROQ_API_KEY"] or aplicacao.config["OPENAI_API_KEY"]), "illustration": illustration.gemini_disponivel(), "email": bool(aplicacao.config["SMTP_HOST"] and aplicacao.config["ALERT_FROM"] and aplicacao.config["ALERT_TO"]), "integration": aplicacao.config["INTEGRATION_ENABLED"]},
                 "ticket_url": "/chamado_claude/ti?id_chamado=" if g.actor["source"] == "erp" else None}
 
     @aplicacao.get("/api/locations")
@@ -433,5 +434,4 @@ def create_app(configuracoes_sobrescritas=None):
         registrar_auditoria("user_changed", user_id, {"role": perfil, "active": ativo})
         return {"message": "Usuário atualizado; sessões anteriores revogadas."}
 
-    illustration.aquecer_modelo_em_segundo_plano(aplicacao)
     return aplicacao

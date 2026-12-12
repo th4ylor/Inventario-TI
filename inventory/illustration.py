@@ -1,134 +1,103 @@
+"""Geração e cache de capas do catálogo com a API de imagens do Gemini."""
+
+import base64
 import io
-import threading
+import json
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
 from flask import current_app, g
-from PIL import Image, ImageFilter
+from PIL import Image, UnidentifiedImageError
 
 from .db import obter_banco, agora_utc, transacao
 from .security import ErroDaAplicacao
 
 
-_sessoes_modelo = {}
-_trava_sessoes = threading.Lock()
-_trava_inferencia = threading.Lock()
-_aquecimentos_em_andamento = set()
+PROMPT_DA_CAPA = """Edite a foto enviada para criar uma fotografia de catálogo quadrada.
+Preserve exatamente o mesmo produto, incluindo forma, peças, conectores, etiquetas,
+logotipos, cores e proporções. Não invente nem remova componentes. Remova apenas o
+fundo e coloque o produto inteiro centralizado sobre um fundo liso cinza muito claro,
+com iluminação suave e sombra discreta. Não inclua texto, decoração, mãos nem outros
+objetos. Se algum detalhe não puder ser preservado, mantenha a foto original sem
+alterações. Retorne somente a imagem editada."""
 
 
-def recorte_automatico_disponivel():
-    """Informa se a biblioteca opcional de remoção de fundo está instalada."""
-    try:
-        from importlib.util import find_spec
-        return find_spec("rembg") is not None
-    except (ImportError, ValueError):
-        return False
+def gemini_disponivel():
+    """Indica se a edição de capa está configurada no servidor."""
+    return bool(current_app.config.get("GEMINI_API_KEY"))
 
 
-def _obter_sessao_do_modelo():
-    from rembg import new_session
+def _solicitar_capa_ao_gemini(bytes_da_foto):
+    chave = current_app.config.get("GEMINI_API_KEY", "").strip()
+    if not chave:
+        raise ErroDaAplicacao("A geração de capas não está configurada neste servidor.", 503)
 
-    diretorio_modelos = Path(current_app.config["DATA_DIR"]) / "image-models"
-    diretorio_modelos.mkdir(parents=True, exist_ok=True)
-    nome_modelo = current_app.config.get("PHOTO_CUTOUT_MODEL", "u2netp")
-    chave_cache = (str(diretorio_modelos.resolve()), nome_modelo)
-    with _trava_sessoes:
-        sessao_modelo = _sessoes_modelo.get(chave_cache)
-        if sessao_modelo is None:
-            # A biblioteca rembg guarda os pesos ONNX em U2NET_HOME. Mantemos
-            # os arquivos junto dos dados para reutilizá-los após reiniciar.
-            import os
-            os.environ["U2NET_HOME"] = str(diretorio_modelos)
-            sessao_modelo = new_session(nome_modelo)
-            _sessoes_modelo[chave_cache] = sessao_modelo
-    return sessao_modelo
-
-
-def aquecer_modelo_em_segundo_plano(aplicacao):
-    """Carrega os pesos do rembg antes do primeiro pedido de capa."""
-    if aplicacao.config.get("TESTING"):
-        return
-
-    diretorio_modelos = Path(aplicacao.config["DATA_DIR"]) / "image-models"
-    nome_modelo = aplicacao.config.get("PHOTO_CUTOUT_MODEL", "u2netp")
-    chave_cache = (str(diretorio_modelos.resolve()), nome_modelo)
-    with _trava_sessoes:
-        if chave_cache in _sessoes_modelo or chave_cache in _aquecimentos_em_andamento:
-            return
-        _aquecimentos_em_andamento.add(chave_cache)
-
-    def aquecer():
-        try:
-            with aplicacao.app_context():
-                _obter_sessao_do_modelo()
-                aplicacao.logger.info("Modelo de recorte %s pronto.", nome_modelo)
-        except Exception:
-            aplicacao.logger.exception("Não foi possível aquecer o modelo de recorte %s.", nome_modelo)
-        finally:
-            with _trava_sessoes:
-                _aquecimentos_em_andamento.discard(chave_cache)
-
-    threading.Thread(target=aquecer, name="rembg-model-warmup", daemon=True).start()
-
-
-def preparar_foto_de_catalogo(bytes_da_foto):
-    """Remove o fundo localmente e mantém os pixels originais do equipamento."""
-    if not recorte_automatico_disponivel():
-        raise ErroDaAplicacao("O recorte automático não está instalado neste servidor.", 503)
-
-    from rembg import remove
-
-    # As capas são renderizadas em 900×900; processar originais de 2400 px
-    # custa mais CPU e memória sem melhorar o tamanho final exibido.
-    with Image.open(io.BytesIO(bytes_da_foto)) as imagem_original:
-        imagem_reduzida = imagem_original.convert("RGB")
-        imagem_reduzida.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-        buffer_reduzido = io.BytesIO()
-        imagem_reduzida.save(buffer_reduzido, "JPEG", quality=92)
-    bytes_da_foto = buffer_reduzido.getvalue()
-
-    sessao_modelo = _obter_sessao_do_modelo()
-    with _trava_inferencia:
-        recorte = remove(bytes_da_foto, session=sessao_modelo, alpha_matting=False)
-
-    with Image.open(io.BytesIO(recorte)) as imagem_recortada:
-        imagem_rgba = imagem_recortada.convert("RGBA")
-    canal_transparencia = imagem_rgba.getchannel("A")
-    # Ignora pontos transparentes isolados ao calcular os limites do objeto.
-    limites = canal_transparencia.point(lambda valor: 255 if valor > 12 else 0).getbbox()
-    if not limites:
-        raise ValueError("Nenhum objeto foi encontrado na foto.")
-    esquerda, topo, direita, base = limites
-    margem_x = max(2, round((direita - esquerda) * .025))
-    margem_y = max(2, round((base - topo) * .025))
-    limites = (
-        max(0, esquerda - margem_x),
-        max(0, topo - margem_y),
-        min(imagem_rgba.width, direita + margem_x),
-        min(imagem_rgba.height, base + margem_y),
+    modelo = current_app.config.get("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+    corpo = {
+        "contents": [{
+            "parts": [
+                {"inlineData": {
+                    "mimeType": "image/jpeg",
+                    "data": base64.b64encode(bytes_da_foto).decode("ascii"),
+                }},
+                {"text": PROMPT_DA_CAPA},
+            ]
+        }],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": "1:1", "imageSize": "1K"},
+        },
+    }
+    requisicao = urllib.request.Request(
+        url,
+        data=json.dumps(corpo).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": chave},
+        method="POST",
     )
+    tempo_limite = current_app.config.get("GEMINI_IMAGE_TIMEOUT", 120)
+    try:
+        with urllib.request.urlopen(requisicao, timeout=tempo_limite) as resposta:
+            dados = json.loads(resposta.read())
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as erro:
+        current_app.logger.warning("A API de imagens do Gemini não concluiu a capa: %s", erro)
+        raise RuntimeError("A API do Gemini não concluiu a geração da capa.") from erro
 
-    objeto = imagem_rgba.crop(limites)
-    objeto.thumbnail((758, 758), Image.Resampling.LANCZOS)
-    posicao_x = (900 - objeto.width) // 2
-    posicao_y = (900 - objeto.height) // 2
-    tela = Image.new("RGB", (900, 900), "#f8fafc")
-    sombra = Image.new("L", tela.size)
-    sombra.paste(objeto.getchannel("A").point(lambda valor: valor // 5), (posicao_x + 5, posicao_y + 12))
-    tela.paste("#25344a", (0, 0, 900, 900), sombra.filter(ImageFilter.GaussianBlur(12)))
-    tela.paste(objeto, (posicao_x, posicao_y), objeto)
-    buffer_saida = io.BytesIO()
-    tela.save(buffer_saida, "PNG")
-    return buffer_saida.getvalue()
+    for candidato in dados.get("candidates", []):
+        for parte in candidato.get("content", {}).get("parts", []):
+            imagem = parte.get("inlineData") or parte.get("inline_data")
+            if imagem and imagem.get("data"):
+                try:
+                    return base64.b64decode(imagem["data"], validate=True)
+                except (ValueError, TypeError) as erro:
+                    raise RuntimeError("O Gemini retornou uma imagem inválida.") from erro
+    raise RuntimeError("O Gemini não retornou uma imagem para a capa.")
+
+
+def _normalizar_imagem(bytes_da_imagem):
+    """Valida a saída da API e a armazena como JPEG compatível com /photos."""
+    try:
+        with Image.open(io.BytesIO(bytes_da_imagem)) as imagem_original:
+            if imagem_original.width * imagem_original.height > 20_000_000:
+                raise ValueError("Imagem de saída muito grande")
+            imagem = imagem_original.convert("RGB")
+            imagem.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            imagem.save(buffer, format="JPEG", quality=90, optimize=True)
+            return buffer.getvalue()
+    except (UnidentifiedImageError, OSError) as erro:
+        raise RuntimeError("O Gemini retornou um arquivo que não é uma imagem válida.") from erro
 
 
 def gerar_capa_fotografica(photo_id, capa_anterior=None):
     source = obter_banco().execute("SELECT filename FROM photos WHERE id=?", (photo_id,)).fetchone()
     if not source:
         raise ErroDaAplicacao("Foto não encontrada.", 404)
-    if not recorte_automatico_disponivel():
-        raise ErroDaAplicacao("O recorte automático não está instalado neste servidor.", 503)
+    if not gemini_disponivel():
+        raise ErroDaAplicacao("A chave do Gemini não está configurada neste servidor.", 503)
 
     stamp, token = int(time.time()), uuid.uuid4().hex
     with transacao():
@@ -137,26 +106,40 @@ def gerar_capa_fotografica(photo_id, capa_anterior=None):
             return {"cover_id": row["cover_id"]}
         if row and row["lease"] and row["started"] > stamp - 180:
             raise ErroDaAplicacao("A capa já está sendo preparada. Aguarde alguns segundos.", 409)
-        obter_banco().execute("INSERT INTO illustrations(photo_id,started,lease) VALUES(?,?,?) "
-                     "ON CONFLICT(photo_id) DO UPDATE SET started=excluded.started,lease=excluded.lease",
-                     (photo_id, stamp, token))
+        obter_banco().execute(
+            "INSERT INTO illustrations(photo_id,started,lease) VALUES(?,?,?) "
+            "ON CONFLICT(photo_id) DO UPDATE SET started=excluded.started,lease=excluded.lease",
+            (photo_id, stamp, token),
+        )
 
     folder = Path(current_app.config["PHOTO_DIR"])
     filename = token + ".jpg"
     try:
         original = (folder / source["filename"]).read_bytes()
-        raw = preparar_foto_de_catalogo(original)
-        with Image.open(io.BytesIO(raw)) as image:
-            image.convert("RGB").save(folder / filename, "JPEG", quality=90)
+        capa = _normalizar_imagem(_solicitar_capa_ao_gemini(original))
+        (folder / filename).write_bytes(capa)
         with transacao():
-            obter_banco().execute("INSERT INTO photos VALUES(?,?,?,?)", (token, filename, g.actor["id"], agora_utc()))
-            saved = obter_banco().execute("UPDATE illustrations SET cover_id=?,lease=NULL WHERE photo_id=? AND lease=?",
-                                 (token, photo_id, token))
+            obter_banco().execute(
+                "INSERT INTO photos VALUES(?,?,?,?)",
+                (token, filename, g.actor["id"], agora_utc()),
+            )
+            saved = obter_banco().execute(
+                "UPDATE illustrations SET cover_id=?,lease=NULL WHERE photo_id=? AND lease=?",
+                (token, photo_id, token),
+            )
             if not saved.rowcount:
-                raise ValueError("Expired lease")
+                raise RuntimeError("A solicitação de capa expirou.")
         return {"cover_id": token}
-    except Exception as error:
+    except Exception as erro:
         (folder / filename).unlink(missing_ok=True)
-        obter_banco().execute("UPDATE illustrations SET lease=NULL WHERE photo_id=? AND lease=?", (photo_id, token))
-        current_app.logger.exception("Falha ao preparar a capa da foto %s", photo_id)
-        return {"cover_id": photo_id, "fallback": True}
+        obter_banco().execute(
+            "UPDATE illustrations SET lease=NULL WHERE photo_id=? AND lease=?",
+            (photo_id, token),
+        )
+        current_app.logger.exception("Falha ao preparar a capa do Gemini para a foto %s", photo_id)
+        if isinstance(erro, ErroDaAplicacao):
+            raise
+        raise ErroDaAplicacao(
+            "Não foi possível preparar a capa com o Gemini. Verifique a chave, a cota da API e tente novamente.",
+            502,
+        ) from erro
