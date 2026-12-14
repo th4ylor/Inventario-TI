@@ -435,7 +435,7 @@ function montar_tabela_de_itens(dadosDoCatalogo) {
   const haFiltrosAtivos = estado.busca || estado.categoria || estado.somenteEstoqueBaixo;
   return montar_estado_vazio(haFiltrosAtivos?'Nenhum item encontrado':'Inventário vazio',haFiltrosAtivos?'Ajuste a busca ou os filtros.':tem_permissao('write')?'Use “Cadastrar item” para registrar o primeiro equipamento.':'Os equipamentos cadastrados aparecerão aqui.');
  }
- return `<div class="product-grid">${dadosDoCatalogo.items.map(item=>`<article class="product-card"><button class="product-open" data-action="detail" data-id="${item.id}" aria-label="${escapar_html(item.name)}"><span class="product-image">${item.photo_id?`<img loading="lazy" alt="" src="${escapar_html(montar_url_da_api('/photos/'+(item.cover_id||item.photo_id)))}">`:criar_icone_svg(item.mode==='individual'?'monitor':'box')}${item.cover_id?'<small>Capa com IA</small>':''}</span><span class="product-copy"><small>${escapar_html(item.category)}</small><strong>${escapar_html(item.name)}</strong><small>${escapar_html(item.sku)} · ${item.mode==='individual'?'Individual':'Por quantidade'}</small></span></button><div class="product-stock"><span>${item.available} ${escapar_html(item.unit)} disponíveis</span>${montar_selo_estoque(item)}</div></article>`).join('')}</div>
+ return `<div class="product-grid">${dadosDoCatalogo.items.map(item=>`<article class="product-card"><button class="product-open" data-action="detail" data-id="${item.id}" aria-label="${escapar_html(item.name)}"><span class="product-image">${item.photo_id?`<img loading="lazy" alt="" src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}">`:criar_icone_svg(item.mode==='individual'?'monitor':'box')}</span><span class="product-copy"><small>${escapar_html(item.category)}</small><strong>${escapar_html(item.name)}</strong><small>${escapar_html(item.sku)} · ${item.mode==='individual'?'Individual':'Por quantidade'}</small></span></button><div class="product-stock"><span>${item.available} ${escapar_html(item.unit)} disponíveis</span>${montar_selo_estoque(item)}</div></article>`).join('')}</div>
  <div class="table-footer"><span>${dadosDoCatalogo.total} ${dadosDoCatalogo.total===1?'item encontrado':'itens encontrados'}</span>${dadosDoCatalogo.pages>1?`<div class="pagination"><button class="text-button" data-action="prev-page" ${dadosDoCatalogo.page<=1?'disabled':''}>Anterior</button><span>${dadosDoCatalogo.page} / ${dadosDoCatalogo.pages}</span><button class="text-button" data-action="next-page" ${dadosDoCatalogo.page>=dadosDoCatalogo.pages?'disabled':''}>Próxima</button></div>`:''}</div>`;
 }
 function montar_tabela_de_devolucoes_pendentes(devolucoes) {
@@ -499,15 +499,15 @@ async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
  const conteudoDoDetalhe = `<div class="detail-intro"><span class="detail-image">${imagem}</span><div><strong>${escapar_html(item.sku)}</strong><small>${escapar_html(item.category)}</small></div>${montar_selo_estoque(item)}</div>
  <div class="section-switch" role="group" aria-label="Informações do item"><button data-detail-tab="stock" aria-pressed="true">Estoque</button><button data-detail-tab="info" aria-pressed="false">Ficha técnica</button><button data-detail-tab="history" aria-pressed="false">Histórico</button></div>
  <section data-detail-panel="stock"><div class="detail-toolbar">${botoesDeAcao}</div><dl class="detail-stats">${montar_dado_da_ficha('Disponível',item.available+' '+item.unit)}${montar_dado_da_ficha('Em uso',item.assigned+' '+item.unit)}${montar_dado_da_ficha('Mínimo',item.minimum)}${montar_dado_da_ficha('Meta',item.target)}</dl>${montar_saldos_do_item(detalhes,idDoPatrimonio)}</section>
- <section data-detail-panel="info" hidden>${detalhes.photo_ids?.length?`<details class="catalog-original"><summary>Fotos do item (${detalhes.photo_ids.length})</summary>${detalhes.photo_ids.map((id,indice)=>`<img loading="lazy" alt="Foto ${indice+1} do equipamento" src="${escapar_html(montar_url_da_api('/photos/'+id))}">`).join('')}</details>`:''}${item.photo_id&&tem_permissao('write')&&estado.recursos.illustration?criar_botao(item.cover_id?'Refazer capa com Gemini':'Gerar capa com Gemini','illustrate','camera',false,`data-id="${item.id}" data-photo="${escapar_html(item.photo_id)}" data-cover="${escapar_html(item.cover_id||'')}"`):''}<dl class="fact-list">${montar_dado_da_ficha('Fabricante',item.manufacturer||'Não informado')}${montar_dado_da_ficha('Modelo',item.model||'Não informado')}${montar_dado_da_ficha('Tipo de controle',item.mode==='individual'?'Individual, com patrimônio':'Por quantidade')}${montar_dado_da_ficha('Especificações',item.specifications||'Não informadas')}</dl>${tem_permissao('write')?criar_botao('Editar cadastro','edit-item','edit',false,`data-id="${item.id}"`):''}</section>
+ <section data-detail-panel="info" hidden>${detalhes.photo_ids?.length?`<details class="catalog-original"><summary>Fotos do item (${detalhes.photo_ids.length})</summary>${detalhes.photo_ids.map((id,indice)=>`<img loading="lazy" alt="Foto ${indice+1} do equipamento" src="${escapar_html(montar_url_da_api('/photos/'+id))}">`).join('')}</details>`:''}<dl class="fact-list">${montar_dado_da_ficha('Fabricante',item.manufacturer||'Não informado')}${montar_dado_da_ficha('Modelo',item.model||'Não informado')}${montar_dado_da_ficha('Tipo de controle',item.mode==='individual'?'Individual, com patrimônio':'Por quantidade')}${montar_dado_da_ficha('Especificações',item.specifications||'Não informadas')}</dl>${tem_permissao('write')?criar_botao('Editar cadastro','edit-item','edit',false,`data-id="${item.id}"`):''}</section>
  <section data-detail-panel="history" hidden>${montar_tabela_de_movimentacoes(detalhes.movements)}</section>`;
  abrir_modal(item.name,conteudoDoDetalhe,true);
 }
 
 function montar_secao_de_fotos(item) {
- return `<section class="photo-zone"><div class="photo-preview" id="photo-preview">${item?.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+(item.cover_id||item.photo_id)))}" alt="Imagem atual do catálogo">`:criar_icone_svg('camera')}</div><div class="photo-controls"><label class="file-button">${criar_icone_svg('camera')} Anexar fotos<input id="photo-input" multiple type="file" accept="image/*"></label> <label class="file-button mobile-capture">Tirar foto<input id="camera-input" type="file" accept="image/*" capture="environment"></label>
+ return `<section class="photo-zone"><div class="photo-preview" id="photo-preview">${item?.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}" alt="Imagem atual do catálogo">`:criar_icone_svg('camera')}</div><div class="photo-controls"><label class="file-button">${criar_icone_svg('camera')} Anexar fotos<input id="photo-input" multiple type="file" accept="image/*"></label> <label class="file-button mobile-capture">Tirar foto<input id="camera-input" type="file" accept="image/*" capture="environment"></label>
  ${estado.recursos.vision?'<button class="text-button" id="analyze-photo" type="button" disabled>Sugerir dados com IA</button><div id="ai-resultado" hidden class="notice" role="status" aria-live="polite"></div>':''}
- ${estado.recursos.illustration&&!item?.photo_id?'<label class="check-label"><input id="auto-cover" type="checkbox">Gerar capa com Gemini automaticamente (opcional)</label>':''}<p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será mantida e poderá ser usada pelo Gemini para gerar uma capa do catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div>`;
+ <p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será exibida no catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div>`;
 }
 function montar_html_do_formulario_de_item(item = null) {
  const categorias = estado.resumo.categories || [];
@@ -678,12 +678,6 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
      } catch(erro) { falhas.push(arquivo.name+' · '+erro.message); }
     }
     estadoDaFoto.textContent=fotosAnexadas.length+' foto(s) anexada(s). '+falhas.join(' ');
-    if(!item?.photo_id && idDaFoto && consultar_elemento('#auto-cover',form)?.checked){
-     estadoDaFoto.textContent='Gerando capa com Gemini…';
-     const capa=await chamar_api('/photos/'+idDaFoto+'/illustrate',{method:'POST',data:{}});
-     consultar_elemento('#photo-preview',form).innerHTML=`<img src="${escapar_html(montar_url_da_api('/photos/'+capa.cover_id))}" alt="Capa do catálogo">`;
-     estadoDaFoto.textContent=fotosAnexadas.length+' foto(s) anexada(s). A capa foi gerada com Gemini; as fotos originais continuam na galeria.';
-    }
    } catch(erro) { estadoDaFoto.textContent=erro.message; }
    finally {seletorDeArquivo.value='';emProcessamento=false; desativarCamposDeFoto(false); next.disabled=false; if(botaoDeAnalise) botaoDeAnalise.disabled=!idDaFoto;}
   });
@@ -1208,22 +1202,6 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
    case 'photo-help':
     abrir_modal('Cadastro por foto', `<p>${estado.recursos.vision?'Anexe uma foto do equipamento ou da etiqueta para receber sugestões de identificação com inteligência artificial. Revise as sugestões antes de salvar.':'Anexe uma foto do equipamento ou da etiqueta como referência. O cadastro manual continua disponível sem a identificação por IA.'}</p><p class="small muted">A foto não confirma quantidade, condição ou especificações que não estejam visíveis. Todas as informações devem ser revisadas antes do cadastro.</p><div class="form-actions"><button class="button" type="button" data-action="new-item">Cadastrar manualmente</button><button class="button primary close-modal" type="button">Entendi</button></div>`);
     break;
-   case 'illustrate': {
-    botaoDeAcao.disabled = true;
-    botaoDeAcao.textContent = 'Gerando capa com Gemini…';
-    try {
-     await chamar_api('/photos/' + botaoDeAcao.dataset.photo + '/illustrate', {
-      method: 'POST', data: {previous_cover: botaoDeAcao.dataset.cover || null}
-     });
-     await renderizar_tela();
-     await abrir_detalhe_do_item(idDoRegistro);
-     mostrar_aviso('Capa gerada com Gemini e aplicada ao catálogo.');
-    } finally {
-     botaoDeAcao.disabled = false;
-     botaoDeAcao.textContent = botaoDeAcao.dataset.cover ? 'Refazer capa com Gemini' : 'Gerar capa com Gemini';
-    }
-    break;
-   }
    case 'new-item': await abrir_formulario_de_item(); break;
    case 'new-photo': await abrir_formulario_de_item(null, true); break;
    case 'lookup': abrir_busca_por_codigo(); break;

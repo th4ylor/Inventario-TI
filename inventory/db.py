@@ -33,10 +33,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS location_unique ON locations(COALESCE(parent_i
 CREATE TABLE IF NOT EXISTS photos (
  id TEXT PRIMARY KEY, filename TEXT NOT NULL UNIQUE, actor TEXT NOT NULL, created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS illustrations (
- photo_id TEXT PRIMARY KEY REFERENCES photos(id), cover_id TEXT REFERENCES photos(id),
- lease TEXT, started INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS analyses (
  photo_id TEXT PRIMARY KEY REFERENCES photos(id), status TEXT NOT NULL,
  started_at INTEGER NOT NULL, result TEXT, model TEXT NOT NULL, error TEXT
@@ -101,7 +97,6 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE INDEX IF NOT EXISTS movement_item ON movements(item_id,id DESC);
 CREATE INDEX IF NOT EXISTS asset_item ON assets(item_id,state);
 CREATE INDEX IF NOT EXISTS loan_item ON loans(item_id);
-PRAGMA user_version=1;
 """
 
 
@@ -118,10 +113,14 @@ def inicializar_banco(caminho):
     """Cria tabelas e índices e garante a localização inicial do inventário."""
     with closing(conectar_banco(caminho)) as conexao:
         versao = conexao.execute("PRAGMA user_version").fetchone()[0]
-        if versao not in (0, 1):
+        if versao not in (0, 1, 2):
             raise RuntimeError("Versão de banco incompatível; não inicializado.")
         conexao.execute("PRAGMA journal_mode=WAL")
         conexao.executescript(ESQUEMA_BANCO)
+        if versao < 2:
+            # Remove o vínculo legado das capas; os registros e arquivos de fotos permanecem.
+            conexao.execute("DROP TABLE IF EXISTS illustrations")
+            conexao.execute("PRAGMA user_version=2")
         colunas_de_analise = {
             coluna[1] for coluna in conexao.execute("PRAGMA table_info(analyses)")
         }

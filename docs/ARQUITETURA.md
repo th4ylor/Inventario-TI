@@ -13,7 +13,6 @@ percorre a aplicação. Use-o como ponto de partida antes de alterar uma regra.
 | `inventory/domain.py` | Regras de itens, saldos, patrimônios, empréstimos, alertas e movimentações. |
 | `inventory/db.py` | Esquema SQLite, conexão por requisição e transações. |
 | `inventory/vision.py` | Sugestões de cadastro feitas a partir de fotos. |
-| `inventory/illustration.py` | Edição de fotos e cache de capas do catálogo pela API do Gemini. |
 | `inventory/notifications.py` | Processamento da fila de e-mails de reposição. |
 | `web/index.html` | Estrutura inicial da interface e pontos de montagem. |
 | `web/app.js` | Estado da interface, chamadas à API, navegação e formulários. |
@@ -54,10 +53,7 @@ interface.
 - **Tabela ou índice:** `inventory/db.py`. Se a estrutura existente mudar,
   acrescente uma migração versionada; não altere dados existentes apenas
   modificando o `CREATE TABLE`.
-- **Identificação ou capa de foto:** `inventory/vision.py` ou
-  `inventory/illustration.py`, respectivamente. A capa envia a foto original à API
-  do Gemini; a chave fica no ambiente privado do servidor e a foto original não é
-  substituída.
+- **Sugestões de cadastro a partir de uma foto:** `inventory/vision.py`.
 - **Conteúdo, layout ou estilo de uma tela:** `web/app.js`, `web/index.html` e
   `web/app.css`.
 - **Comando operacional:** `manage.py`.

@@ -19,7 +19,6 @@ Cobertura dos cenários:
 - Série duplicada sem criar cadastro ou unidades parciais.
 - Abertura, ciência, encerramento e reabertura de incidentes de reposição.
 - Imagens inválidas, entrega autenticada e reprocessamento da foto.
-- Fluxo de capa com resposta do Gemini simulada. A edição preserva a foto original, permite nova tentativa após falha e reutiliza uma capa pronta sem nova geração. A chamada real à API, a cota e a qualidade das imagens ainda precisam de validação com uma chave Gemini.
 - Rascunho de IA sem alteração do inventário e reutilização da análise já concluída.
 - CSRF, consulta sem permissão de escrita, revogação de sessão e proteção do último administrador.
 - Limite persistente de tentativas de login.
@@ -33,8 +32,6 @@ Cobertura dos cenários:
 Os módulos Python também foram compilados para verificar sintaxe, e o inicializador PowerShell passou pelo parser local. Pacotes ZIP verificados quanto à integridade e exclusão de dados/credenciais.
 
 ## Verificação no navegador
-
-O catálogo foi conferido no Edge com banco temporário e resposta simulada do editor de imagens. Um item cadastrado sem foto recebeu uma imagem pela edição. O cartão exibiu a capa com a indicação “Capa com IA”, a ficha técnica abriu a foto original em endereço separado e o cartão permaneceu acessível em 360 pixels de largura. A integração real com Gemini ainda não foi homologada.
 
 Na interface reorganizada, o Edge acessou uma segunda instância local em `127.0.0.1:8792` com banco exclusivo de teste. Os fluxos abaixo passaram em uma janela de 1360 × 820 e numa janela de 390 × 844, com verificação adicional das sete abas a 320 pixels de largura.
 

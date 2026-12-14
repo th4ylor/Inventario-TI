@@ -35,7 +35,7 @@ class Inventario_ti
         }
         $caminho = explode('?', $recurso, 2)[0];
         $padraoDeLeitura = '~^/api/(session|summary|locations|items(?:/[1-9][0-9]*(?:/qr)?)?|movements|lookup|alerts|photos/[a-f0-9]{32}(?:/analysis)?|export)$~D';
-        $padraoDeEnvio = '~^/api/(items(?:/[1-9][0-9]*/movements)?|locations|photos(?:/[a-f0-9]{32}/(?:analyze|illustrate))?|alerts/[1-9][0-9]*/acknowledge)$~D';
+        $padraoDeEnvio = '~^/api/(items(?:/[1-9][0-9]*/movements)?|locations|photos(?:/[a-f0-9]{32}/analyze)?|alerts/[1-9][0-9]*/acknowledge)$~D';
         $padraoDeAlteracao = '~^/api/items/[1-9][0-9]*$~D';
         $padrao = $metodo === 'GET' ? $padraoDeLeitura : ($metodo === 'POST' ? $padraoDeEnvio : $padraoDeAlteracao);
         if (!preg_match($padrao, $caminho)) {
@@ -108,7 +108,7 @@ class Inventario_ti
         $requisicaoCurl = curl_init($servicoDeInventario . $recurso);
         curl_setopt_array($requisicaoCurl, [CURLOPT_CUSTOMREQUEST => $metodo,
             CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => (str_ends_with($caminho, '/illustrate') ? 150 : 60),
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 60,
             CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => $cabecalhos]);
         if ($metodo !== 'GET') curl_setopt($requisicaoCurl, CURLOPT_POSTFIELDS, $corpo);

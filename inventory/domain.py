@@ -90,7 +90,6 @@ def listar_itens(consulta="", categoria="", somente_abaixo_do_minimo=False):
         """
         SELECT
             i.*,
-            (SELECT cover_id FROM illustrations WHERE photo_id = i.photo_id) AS cover_id,
             CASE
                 WHEN i.mode = 'bulk' THEN COALESCE((
                     SELECT SUM(b.quantity)
@@ -301,7 +300,7 @@ def anexar_fotos(item_id, ids_das_fotos):
 
 
 def listar_fotos(item):
-    """Retorna a capa e as demais fotos da ficha sem repetição."""
+    """Retorna a foto principal e as demais fotos da ficha sem repetição."""
     fotos = [item["photo_id"]] if item["photo_id"] else []
     fotos.extend(linha["photo_id"] for linha in obter_banco().execute(
         "SELECT photo_id FROM item_photos WHERE item_id=? ORDER BY id", (item["id"],)))

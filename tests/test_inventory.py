@@ -101,6 +101,49 @@ class TestesDoInventario(unittest.TestCase):
         inicializar_banco(database)
         self.assertEqual([loc['name'] for loc in self.cliente.get('/api/locations').json['locations']], ['Almoxarifado'])
 
+    def test_migracao_v1_remove_vinculos_de_capas_e_preserva_fotos_e_itens(self):
+        database = self.raiz_temporaria / 'legacy.sqlite3'
+        inicializar_banco(str(database))
+        with sqlite3.connect(database) as conexao:
+            conexao.execute(
+                'INSERT INTO photos VALUES(?,?,?,?)',
+                ('a' * 32, 'original.jpg', 'test-admin', '2026-01-01T00:00:00+00:00'),
+            )
+            conexao.execute(
+                'INSERT INTO photos VALUES(?,?,?,?)',
+                ('b' * 32, 'cover.jpg', 'test-admin', '2026-01-01T00:00:00+00:00'),
+            )
+            conexao.execute(
+                "INSERT INTO items(sku,name,category,mode,photo_id,created_at,updated_at) "
+                "VALUES('LEGACY-1','Item legado','Rede','bulk',?,?,?)",
+                ('a' * 32, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+            )
+            conexao.execute(
+                'CREATE TABLE illustrations ('
+                'photo_id TEXT PRIMARY KEY REFERENCES photos(id), '
+                'cover_id TEXT REFERENCES photos(id), lease TEXT, started INTEGER NOT NULL)'
+            )
+            conexao.execute(
+                'INSERT INTO illustrations(photo_id,cover_id,lease,started) VALUES(?,?,?,?)',
+                ('a' * 32, 'b' * 32, None, 0),
+            )
+            conexao.execute('PRAGMA user_version=1')
+
+        inicializar_banco(str(database))
+
+        with sqlite3.connect(database) as conexao:
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 2)
+            self.assertIsNone(
+                conexao.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='illustrations'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                conexao.execute("SELECT photo_id FROM items WHERE sku='LEGACY-1'").fetchone()[0],
+                'a' * 32,
+            )
+            self.assertEqual(conexao.execute('SELECT COUNT(*) FROM photos').fetchone()[0], 2)
+
     def test_entrada_sem_motivo_adiciona_estoque_e_registra_historico(self):
         item = self.cadastrar_item_teste(quantidade=0)
         entry = {'kind':'in', 'quantity':10, 'destination_id':self.localizacao}
@@ -239,29 +282,6 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.consultar_detalhe(new)["item"]["photo_id"], b)
         self.assertEqual(self.enviar_requisicao(f"/api/items/{new}", {"photo_ids":[c,"invalid"]}, metodo="PATCH").status_code, 404)
         self.assertEqual(self.consultar_detalhe(new)["photo_ids"], [b,a])
-
-    def test_capa_de_catalogo_para_item_existente_preserva_original_e_permite_nova_tentativa(self):
-        stream = io.BytesIO()
-        Image.new("RGB", (32, 32), "blue").save(stream, format="JPEG")
-        raw = stream.getvalue()
-        photo = self.enviar_requisicao('/api/photos', {'data_url':'data:image/jpeg;base64,'+base64.b64encode(raw).decode()}).json['id']
-        item = self.cadastrar_item_teste()
-        self.assertEqual(self.enviar_requisicao(f'/api/items/{item}', {'photo_id':photo}, metodo='PATCH').status_code, 200)
-        endpoint = f'/api/photos/{photo}/illustrate'
-        self.assertEqual(self.enviar_requisicao(endpoint, {}).status_code, 503)
-        with patch('inventory.illustration.gemini_disponivel', return_value=True), \
-                patch('inventory.illustration._solicitar_capa_ao_gemini', side_effect=RuntimeError('falha simulada')):
-            falha = self.enviar_requisicao(endpoint, {})
-            self.assertEqual(falha.status_code, 502)
-        with patch('inventory.illustration.gemini_disponivel', return_value=True), \
-                patch('inventory.illustration._solicitar_capa_ao_gemini', return_value=raw) as provider:
-            cover = self.enviar_requisicao(endpoint, {}).json['cover_id']
-            self.assertEqual(self.enviar_requisicao(endpoint, {}).json['cover_id'], cover)
-            provider.assert_called_once()
-        record = self.cliente.get('/api/items').json['items'][0]
-        self.assertEqual((record['photo_id'],record['cover_id']), (photo,cover))
-        self.assertNotEqual(photo, cover)
-        self.assertEqual(self.aplicacao.test_client().get('/api/photos/'+cover).status_code, 401)
 
     def test_css_legado_continua_disponivel_para_paginas_em_cache(self):
         response = self.cliente.get('/app.css')

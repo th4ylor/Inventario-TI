@@ -246,6 +246,8 @@ main > * { max-width: 1288px; margin-inline: auto; }
   overflow: hidden;
   border: 1px solid rgba(193, 232, 255, 0.32);
   background:
+    linear-gradient(90deg, rgba(5, 14, 31, .84) 0%, rgba(5, 14, 31, .70) 38%, rgba(5, 14, 31, .28) 66%, rgba(5, 14, 31, .08) 100%),
+    url('/static/casa-nova-hero.png') center 54% / cover no-repeat,
     radial-gradient(ellipse at 78% 6%, rgba(45, 114, 255, 0.29), transparent 48%),
     linear-gradient(116deg, #090e1b 0%, #071938 57%, #10295f 100%);
   box-shadow: var(--glass-rim-dark), 0 20px 44px rgba(5, 38, 89, 0.22);
@@ -281,7 +283,7 @@ main > * { max-width: 1288px; margin-inline: auto; }
   top: 0;
   width: 40%;
   height: 100%;
-  display: grid;
+  display: none;
   place-items: center;
   pointer-events: none;
   background: radial-gradient(ellipse at 80% 47%, rgba(45, 102, 255, 0.22), transparent 68%);
@@ -306,7 +308,7 @@ main > * { max-width: 1288px; margin-inline: auto; }
   right: -86px;
   bottom: -192px;
   width: 360px;
-  background: linear-gradient(148deg, rgba(146, 81, 255, .96), rgba(63, 76, 222, .42) 67%);
+  background: linear-gradient(148deg, rgba(255, 81, 81, 0.96), rgba(63, 76, 222, .42) 67%);
   box-shadow: inset 20px 12px 50px rgba(171, 135, 255, .4), 0 0 56px rgba(115, 74, 255, .28);
 }
 .feature-art-frame {
@@ -987,7 +989,9 @@ dialog::backdrop { background: rgba(2, 16, 36, 0.46); backdrop-filter: blur(6px)
     -webkit-backdrop-filter: none !important;
   }
   .nav-dock, .mobile-nav { background: #181b26 !important; }
-  .feature { background: var(--midnight) !important; }
+  .feature {
+    background: linear-gradient(90deg, rgba(5, 14, 31, .84), rgba(5, 14, 31, .70) 38%, rgba(5, 14, 31, .28) 66%, rgba(5, 14, 31, .08)), url('/static/casa-nova-hero.png') center 54% / cover no-repeat, var(--midnight) !important;
+  }
   .brand, .summary-card, .alert-card, .auth-card, dialog, .panel { background: #ffffff !important; }
 }
 
