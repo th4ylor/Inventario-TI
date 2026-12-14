@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS locations (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent_id INTEGER REFERENCES locations(id), usable INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS categories (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS location_unique ON locations(COALESCE(parent_id,0), name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS photos (
  id TEXT PRIMARY KEY, filename TEXT NOT NULL UNIQUE, actor TEXT NOT NULL, created_at TEXT NOT NULL
@@ -123,6 +127,13 @@ def inicializar_banco(caminho):
         }
         if "error" not in colunas_de_analise:
             conexao.execute("ALTER TABLE analyses ADD COLUMN error TEXT")
+        conexao.executemany(
+            "INSERT OR IGNORE INTO categories(name,created_at) VALUES(?,?)",
+            [(nome, agora_utc()) for nome in (
+                "Computadores", "Monitores", "Periféricos", "Rede", "Armazenamento",
+                "Energia", "Impressão", "Telefonia e comunicação", "Cabos e adaptadores", "Outros"
+            )],
+        )
         conexao.execute(
             "INSERT INTO locations(name,parent_id,usable,created_at) "
             "SELECT 'Sala de TI',NULL,1,? WHERE NOT EXISTS (SELECT 1 FROM locations)",

@@ -38,6 +38,28 @@ def validar_localizacao(valor):
     return valor
 
 
+def validar_categoria_oficial(valor):
+    """Aceita apenas categorias ativas do catálogo."""
+    if not isinstance(valor, str) or not obter_banco().execute(
+        "SELECT 1 FROM categories WHERE name=? COLLATE NOCASE AND active=1", (valor,)
+    ).fetchone():
+        categorias_disponiveis = ", ".join(categoria["name"] for categoria in listar_categorias())
+        raise ErroDaAplicacao(
+            f"Selecione uma categoria oficial: {categorias_disponiveis}."
+        )
+    return obter_banco().execute(
+        "SELECT name FROM categories WHERE name=? COLLATE NOCASE AND active=1", (valor,)
+    ).fetchone()["name"]
+
+
+def listar_categorias(incluir_inativas=False):
+    """Lista categorias ativas para o catálogo e a administração."""
+    filtro = "" if incluir_inativas else "WHERE active=1"
+    return [dict(linha) for linha in obter_banco().execute(
+        f"SELECT id,name,active FROM categories {filtro} ORDER BY name COLLATE NOCASE"
+    )]
+
+
 def buscar_item_ou_erro(item_id):
     """Busca um item ou informa à rota que ele não existe."""
     item = obter_banco().execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -294,6 +316,7 @@ def cadastrar_item(dados):
     campos = {chave: ler_texto(dados, chave, limite, obrigatorio) for chave, limite, obrigatorio in (
         ("name", 180, True), ("category", 80, True), ("manufacturer", 100, False),
         ("model", 120, False), ("specifications", 3000, False))}
+    campos["category"] = validar_categoria_oficial(campos["category"])
     sku = ler_texto(dados, "sku", 80) or "IT-" + uuid.uuid4().hex[:8].upper()
     minimo = ler_inteiro(dados, "minimum", padrao=0)
     meta = ler_inteiro(dados, "target", minimo=minimo, padrao=minimo)
@@ -338,6 +361,7 @@ def atualizar_item(item_id, dados):
         campos_atualizados["photo_id"] = id_da_foto
     for chave, limite in (("name", 180), ("category", 80), ("manufacturer", 100), ("model", 120), ("specifications", 3000), ("unit", 20)):
         campos_atualizados[chave] = ler_texto(dados, chave, limite, chave in ("name", "category", "unit"), padrao=cadastro_atual[chave])
+    campos_atualizados["category"] = validar_categoria_oficial(campos_atualizados["category"])
     campos_atualizados["minimum"] = ler_inteiro(dados, "minimum", padrao=cadastro_atual["minimum"])
     campos_atualizados["target"] = ler_inteiro(dados, "target", minimo=campos_atualizados["minimum"], padrao=cadastro_atual["target"])
     if campos_atualizados["unit"] != cadastro_atual["unit"]:

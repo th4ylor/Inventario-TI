@@ -394,7 +394,10 @@ async function renderizar_tela() {
  }
  if (telaAtual === 'alerts') conteudoHtml = montar_tela_de_reposicao();
  if (telaAtual === 'locations') conteudoHtml = montar_tela_de_localizacoes();
- if (telaAtual === 'settings') conteudoHtml = montar_tela_de_configuracoes();
+ if (telaAtual === 'settings') {
+  const categorias = tem_permissao('admin') ? (await chamar_api('/categories')).categories : [];
+  conteudoHtml = montar_tela_de_configuracoes(categorias);
+ }
  if (telaAtual === 'users') conteudoHtml = montar_tela_de_usuarios((await chamar_api('/users')).users);
  if (versaoDaRenderizacao !== estado.versao) return;
  areaDeConteudo.innerHTML = conteudoHtml;
@@ -465,8 +468,9 @@ function montar_tela_de_localizacoes() {
 function montar_linha_de_configuracao(icone, titulo, situacao, conteudo) {
  return `<details class="setting-row"><summary><span class="tile-icon">${criar_icone_svg(icone)}</span><strong>${titulo}</strong><span class="setting-status">${situacao}</span>${criar_icone_svg('chevron')}</summary><div class="setting-body">${conteudo}</div></details>`;
 }
-function montar_tela_de_configuracoes() {
+function montar_tela_de_configuracoes(categorias = []) {
  return `<section class="panel">
+ ${tem_permissao('admin') ? montar_linha_de_configuracao('box','Categorias do catálogo',categorias.filter(c=>c.active).length+' ativas',`<p class="small muted">As categorias ativas aparecem no cadastro. Renomear uma categoria também atualiza os itens associados. Categorias em uso precisam ser reclassificadas antes de desativar.</p><form id="category-form" class="form-grid"><label>Nova categoria<input name="name" required maxlength="80" placeholder="Ex.: Segurança"></label><button class="button primary" type="submit">Adicionar categoria</button></form><div class="detail-table"><table><thead><tr><th>Categoria</th><th>Situação</th><th>Ações</th></tr></thead><tbody>${categorias.map(c=>`<tr><td>${escapar_html(c.name)}</td><td>${c.active?'Ativa':'Desativada'}</td><td><button class="text-button" data-action="rename-category" data-id="${c.id}">Renomear</button> <button class="text-button" data-action="toggle-category" data-id="${c.id}" data-active="${c.active?'0':'1'}">${c.active?'Desativar':'Reativar'}</button></td></tr>`).join('')}</tbody></table></div>`) : ''}
  ${montar_linha_de_configuracao('camera','Identificação por foto',estado.recursos.vision?'IA configurada':'IA sem chave','A foto pode ser anexada ao cadastro. Para receber sugestões de nome, marca e modelo, configure a chave de IA no ambiente do serviço. Revise os dados antes de salvar.')}
  ${montar_linha_de_configuracao('bell','Alertas por e-mail',estado.recursos.email?'SMTP configurado':'E-mail sem configuração','O painel de reposição acompanha o saldo disponível após cada movimentação. Para receber e-mails, configure o SMTP e agende a rotina de notificações.')}
  ${montar_linha_de_configuracao('users','Acesso ao Casa Nova',estado.usuario.source==='erp'?'Integrado':'Acesso local','Na integração, o login e as permissões vêm do Casa Nova. O administrador precisa instalar e homologar o adaptador no ERP para habilitar esse acesso.')}
@@ -506,7 +510,7 @@ function montar_secao_de_fotos(item) {
  ${estado.recursos.illustration&&!item?.photo_id?'<label class="check-label"><input id="auto-cover" type="checkbox">Gerar capa com Gemini automaticamente (opcional)</label>':''}<p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será mantida e poderá ser usada pelo Gemini para gerar uma capa do catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div>`;
 }
 function montar_html_do_formulario_de_item(item = null) {
- const categorias = [...new Set(['Rede','Periféricos','Computadores','Armazenamento','Energia','Impressão','Outros',...estado.resumo.categories])];
+ const categorias = estado.resumo.categories || [];
  const unidades = {un:'Unidade (un)',m:'Metro (m)',pct:'Pacote (pct)',cx:'Caixa (cx)'};
  return `<form id="item-form" novalidate>
   <div class="section-switch form-switch" role="group" aria-label="Etapa do cadastro">
@@ -522,8 +526,10 @@ function montar_html_do_formulario_de_item(item = null) {
     </label>
     <label>
      Categoria
-     <input name="category" required maxlength="80" list="categories" placeholder="Ex.: Rede" value="${escapar_html(item?.category)}">
-     <datalist id="categories">${categorias.map(categoria => `<option value="${escapar_html(categoria)}">`).join('')}</datalist>
+     <select name="category" required>
+      <option value="" disabled ${categorias.includes(item?.category) ? '' : 'selected'}>Selecione uma categoria</option>
+      ${categorias.map(categoria => `<option value="${escapar_html(categoria)}" ${item?.category === categoria ? 'selected' : ''}>${escapar_html(categoria)}</option>`).join('')}
+     </select>
     </label>
     ${item ? '' : `
     <label>
@@ -1254,6 +1260,19 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
     await renderizar_tela();
     break;
    }
+   case 'toggle-category': {
+    const resultado = await chamar_api('/categories/' + idDoRegistro, {method:'PATCH', data:{active:botaoDeAcao.dataset.active === '1'}});
+    mostrar_aviso(resultado.message); await atualizar_dados(); await renderizar_tela();
+    break;
+   }
+   case 'rename-category': {
+    const categoria = (await chamar_api('/categories')).categories.find(c => c.id === idDoRegistro);
+    const nome = window.prompt('Novo nome para a categoria:', categoria?.name || '');
+    if (nome === null) break;
+    const resultado = await chamar_api('/categories/' + idDoRegistro, {method:'PATCH', data:{name:nome}});
+    mostrar_aviso(resultado.message); await atualizar_dados(); await renderizar_tela();
+    break;
+   }
    case 'labels': await abrir_etiquetas(idDoRegistro); break;
    case 'print-labels':
     await Promise.all(consultar_elementos('.qr-label img').map(imagem => imagem.decode().catch(() => {})));
@@ -1267,6 +1286,16 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
 
  const linhaDoItem = evento.target.closest('[data-item]');
  if (linhaDoItem) await abrir_detalhe_do_item(Number(linhaDoItem.dataset.item));
+}));
+
+document.addEventListener('submit', tratar_falha_assincrona(async evento => {
+ const form = evento.target.closest('#category-form');
+ if (!form) return;
+ evento.preventDefault();
+ const resultado = await chamar_api('/categories', {method:'POST', data:{name:new FormData(form).get('name')}});
+ mostrar_aviso(resultado.message);
+ await atualizar_dados();
+ await renderizar_tela();
 }));
 
 consultar_elemento('#auth-form').addEventListener('submit', evento => {

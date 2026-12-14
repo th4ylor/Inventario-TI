@@ -323,7 +323,7 @@ def create_app(configuracoes_sobrescritas=None):
                 "low_count": sum(linha["low_count"] for linha in linhas_do_resumo),
                 "empty_count": sum(linha["empty_count"] for linha in linhas_do_resumo),
                 "recent": domain.listar_movimentacoes(limite=6),
-                "categories": [linha[0] for linha in obter_banco().execute("SELECT DISTINCT category FROM items ORDER BY category COLLATE NOCASE")],
+                "categories": [categoria["name"] for categoria in domain.listar_categorias()],
                 "overdue": sum(linha["overdue"] for linha in linhas_do_resumo)}
 
     @aplicacao.post("/api/photos")
@@ -407,6 +407,49 @@ def create_app(configuracoes_sobrescritas=None):
     def listar_usuarios_api():
         exigir_permissao("admin")
         return {"users": [dict(row) for row in obter_banco().execute("SELECT id,username,name,role,active FROM users ORDER BY name")]}
+
+    @aplicacao.get("/api/categories")
+    def listar_categorias_api():
+        exigir_permissao("admin")
+        return {"categories": domain.listar_categorias(incluir_inativas=True)}
+
+    @aplicacao.post("/api/categories")
+    @proteger_mutacao("admin")
+    def criar_categoria_api():
+        nome = domain.ler_texto(ler_corpo_json(), "name", 80, True)
+        if obter_banco().execute("SELECT 1 FROM categories WHERE name=? COLLATE NOCASE", (nome,)).fetchone():
+            raise ErroDaAplicacao("Já existe uma categoria com esse nome.", 409)
+        id_categoria = obter_banco().execute(
+            "INSERT INTO categories(name,created_at) VALUES(?,?)", (nome, agora_utc())
+        ).lastrowid
+        registrar_auditoria("category_created", id_categoria, {"name": nome})
+        return {"id": id_categoria, "message": "Categoria adicionada."}, 201
+
+    @aplicacao.patch("/api/categories/<int:category_id>")
+    @proteger_mutacao("admin")
+    def atualizar_categoria_api(category_id):
+        categoria = obter_banco().execute("SELECT * FROM categories WHERE id=?", (category_id,)).fetchone()
+        if not categoria:
+            raise ErroDaAplicacao("Categoria não encontrada.", 404)
+        dados = ler_corpo_json()
+        nome = domain.ler_texto(dados, "name", 80, True) if "name" in dados else categoria["name"]
+        ativo = dados.get("active", bool(categoria["active"]))
+        if not isinstance(ativo, bool):
+            raise ErroDaAplicacao("Situação da categoria inválida.")
+        duplicada = obter_banco().execute(
+            "SELECT 1 FROM categories WHERE name=? COLLATE NOCASE AND id<>?", (nome, category_id)
+        ).fetchone()
+        if duplicada:
+            raise ErroDaAplicacao("Já existe uma categoria com esse nome.", 409)
+        if categoria["active"] and not ativo and obter_banco().execute(
+            "SELECT 1 FROM items WHERE category=? COLLATE NOCASE LIMIT 1", (categoria["name"],)
+        ).fetchone():
+            raise ErroDaAplicacao("A categoria está em uso. Renomeie-a ou reclassifique os itens antes de desativá-la.", 409)
+        if nome != categoria["name"]:
+            obter_banco().execute("UPDATE items SET category=?,updated_at=? WHERE category=? COLLATE NOCASE", (nome, agora_utc(), categoria["name"]))
+        obter_banco().execute("UPDATE categories SET name=?,active=? WHERE id=?", (nome, int(ativo), category_id))
+        registrar_auditoria("category_changed", category_id, {"name": nome, "active": ativo})
+        return {"message": "Categoria atualizada."}
 
     @aplicacao.post("/api/users")
     @proteger_mutacao("admin")
