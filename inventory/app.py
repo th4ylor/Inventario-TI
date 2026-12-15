@@ -238,6 +238,27 @@ def create_app(configuracoes_sobrescritas=None):
     def atualizar_item_api(item_id):
         return domain.atualizar_item(item_id, ler_corpo_json())
 
+    @aplicacao.delete("/api/items/<int:item_id>")
+    def excluir_item_api(item_id):
+        arquivos_de_fotos = []
+
+        @proteger_mutacao("write")
+        def executar_exclusao():
+            resposta, arquivos = domain.excluir_item(item_id)
+            arquivos_de_fotos.extend(arquivos)
+            return resposta
+
+        resposta = executar_exclusao()
+        pasta_de_fotos = Path(aplicacao.config["PHOTO_DIR"]).resolve()
+        for nome_do_arquivo in arquivos_de_fotos:
+            caminho_da_foto = (pasta_de_fotos / nome_do_arquivo).resolve()
+            if caminho_da_foto.parent == pasta_de_fotos:
+                try:
+                    caminho_da_foto.unlink(missing_ok=True)
+                except OSError:
+                    aplicacao.logger.warning("Não foi possível remover um arquivo de foto excluído do banco.")
+        return resposta
+
     @aplicacao.post("/api/items/<int:item_id>/movements")
     @proteger_mutacao("move")
     def movimentar_item_api(item_id):

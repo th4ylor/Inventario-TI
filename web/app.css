@@ -225,6 +225,8 @@ main > * { max-width: 1288px; margin-inline: auto; }
   background: linear-gradient(160deg, #2563eb, var(--button-hover));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 8px 22px rgba(30, 64, 175, 0.32);
 }
+.button[data-action="delete-item"] { color: #991b1b; border-color: rgba(220, 38, 38, .28); background: var(--danger-bg); }
+.button[data-action="delete-item"]:hover { background: #fecaca; }
 .full { width: 100%; }
 .icon-button { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; transition: background-color .15s; }
 .icon-button:hover { background: var(--mist); }

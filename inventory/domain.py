@@ -372,6 +372,40 @@ def atualizar_item(item_id, dados):
     return {"message": "Cadastro atualizado."}
 
 
+def excluir_item(item_id):
+    """Remove o item e seus registros dependentes; retorna fotos exclusivas para apagar do disco."""
+    item = buscar_item_ou_erro(item_id)
+    banco = obter_banco()
+    fotos_do_item = listar_fotos(item)
+    if fotos_do_item:
+        marcas = ",".join("?" for _ in fotos_do_item)
+        fotos_exclusivas = banco.execute(
+            f"""SELECT id,filename FROM photos WHERE id IN ({marcas})
+                AND NOT EXISTS (SELECT 1 FROM items WHERE photo_id=photos.id AND id<>?)
+                AND NOT EXISTS (SELECT 1 FROM item_photos WHERE photo_id=photos.id AND item_id<>?)""",
+            (*fotos_do_item, item_id, item_id),
+        ).fetchall()
+    else:
+        fotos_exclusivas = []
+
+    banco.execute("DELETE FROM deliveries WHERE alert_id IN (SELECT id FROM alerts WHERE item_id=?)", (item_id,))
+    banco.execute("DELETE FROM alerts WHERE item_id=?", (item_id,))
+    banco.execute("DELETE FROM loans WHERE item_id=?", (item_id,))
+    # O histórico é imutável durante o uso normal, mas precisa acompanhar a exclusão integral do item.
+    banco.execute("DROP TRIGGER IF EXISTS movements_no_delete")
+    banco.execute("DELETE FROM movements WHERE item_id=?", (item_id,))
+    banco.execute("CREATE TRIGGER movements_no_delete BEFORE DELETE ON movements BEGIN SELECT RAISE(ABORT,'Histórico imutável'); END")
+    banco.execute("DELETE FROM assets WHERE item_id=?", (item_id,))
+    banco.execute("DELETE FROM balances WHERE item_id=?", (item_id,))
+    banco.execute("DELETE FROM item_photos WHERE item_id=?", (item_id,))
+    banco.execute("DELETE FROM items WHERE id=?", (item_id,))
+    for foto in fotos_exclusivas:
+        banco.execute("DELETE FROM analyses WHERE photo_id=?", (foto["id"],))
+        banco.execute("DELETE FROM photos WHERE id=?", (foto["id"],))
+    registrar_auditoria("item_deleted", item_id)
+    return {"message": "Item e dados associados excluídos."}, [foto["filename"] for foto in fotos_exclusivas]
+
+
 def movimentar_item(item_id, dados):
     item = buscar_item_ou_erro(item_id)
     tipo = ler_texto(dados, "kind", 30, True)

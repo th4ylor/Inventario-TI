@@ -499,7 +499,7 @@ async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
  const conteudoDoDetalhe = `<div class="detail-intro"><span class="detail-image">${imagem}</span><div><strong>${escapar_html(item.sku)}</strong><small>${escapar_html(item.category)}</small></div>${montar_selo_estoque(item)}</div>
  <div class="section-switch" role="group" aria-label="Informações do item"><button data-detail-tab="stock" aria-pressed="true">Estoque</button><button data-detail-tab="info" aria-pressed="false">Ficha técnica</button><button data-detail-tab="history" aria-pressed="false">Histórico</button></div>
  <section data-detail-panel="stock"><div class="detail-toolbar">${botoesDeAcao}</div><dl class="detail-stats">${montar_dado_da_ficha('Disponível',item.available+' '+item.unit)}${montar_dado_da_ficha('Em uso',item.assigned+' '+item.unit)}${montar_dado_da_ficha('Mínimo',item.minimum)}${montar_dado_da_ficha('Meta',item.target)}</dl>${montar_saldos_do_item(detalhes,idDoPatrimonio)}</section>
- <section data-detail-panel="info" hidden>${detalhes.photo_ids?.length?`<details class="catalog-original"><summary>Fotos do item (${detalhes.photo_ids.length})</summary>${detalhes.photo_ids.map((id,indice)=>`<img loading="lazy" alt="Foto ${indice+1} do equipamento" src="${escapar_html(montar_url_da_api('/photos/'+id))}">`).join('')}</details>`:''}<dl class="fact-list">${montar_dado_da_ficha('Fabricante',item.manufacturer||'Não informado')}${montar_dado_da_ficha('Modelo',item.model||'Não informado')}${montar_dado_da_ficha('Tipo de controle',item.mode==='individual'?'Individual, com patrimônio':'Por quantidade')}${montar_dado_da_ficha('Especificações',item.specifications||'Não informadas')}</dl>${tem_permissao('write')?criar_botao('Editar cadastro','edit-item','edit',false,`data-id="${item.id}"`):''}</section>
+ <section data-detail-panel="info" hidden>${detalhes.photo_ids?.length?`<details class="catalog-original"><summary>Fotos do item (${detalhes.photo_ids.length})</summary>${detalhes.photo_ids.map((id,indice)=>`<img loading="lazy" alt="Foto ${indice+1} do equipamento" src="${escapar_html(montar_url_da_api('/photos/'+id))}">`).join('')}</details>`:''}<dl class="fact-list">${montar_dado_da_ficha('Fabricante',item.manufacturer||'Não informado')}${montar_dado_da_ficha('Modelo',item.model||'Não informado')}${montar_dado_da_ficha('Tipo de controle',item.mode==='individual'?'Individual, com patrimônio':'Por quantidade')}${montar_dado_da_ficha('Especificações',item.specifications||'Não informadas')}</dl>${tem_permissao('write')?criar_botao('Editar cadastro','edit-item','edit',false,`data-id="${item.id}"`)+criar_botao('Excluir item','delete-item','',false,`data-id="${item.id}"`):''}</section>
  <section data-detail-panel="history" hidden>${montar_tabela_de_movimentacoes(detalhes.movements)}</section>`;
  abrir_modal(item.name,conteudoDoDetalhe,true);
 }
@@ -1207,6 +1207,17 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
    case 'lookup': abrir_busca_por_codigo(); break;
    case 'detail': await abrir_detalhe_do_item(idDoRegistro, Number(botaoDeAcao.dataset.asset) || null); break;
    case 'edit-item': await abrir_formulario_de_item(idDoRegistro); break;
+   case 'delete-item': {
+    const nomeDoItem = consultar_elemento('#modal-title').textContent;
+    if (!window.confirm(`Excluir “${nomeDoItem}” permanentemente? O estoque, patrimônio, movimentações e fotos deste item também serão excluídos.`)) break;
+    botaoDeAcao.disabled = true;
+    const resultado = await chamar_api('/items/' + idDoRegistro, {method: 'DELETE', data: {}});
+    fechar_modal();
+    mostrar_aviso(resultado.message);
+    await atualizar_dados();
+    await renderizar_tela();
+    break;
+   }
    case 'move': await abrir_formulario_de_movimentacao(idDoRegistro, Number(botaoDeAcao.dataset.asset) || null); break;
    case 'restock': await abrir_formulario_de_movimentacao(idDoRegistro, null, 'in'); break;
    case 'all-items': await navegar_para('inventory'); break;

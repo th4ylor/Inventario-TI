@@ -24,7 +24,7 @@ class Inventario_ti
             return;
         }
         $metodo = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-        if (!in_array($metodo, ['GET', 'POST', 'PATCH'], true)) {
+        if (!in_array($metodo, ['GET', 'POST', 'PATCH', 'DELETE'], true)) {
             $this->erro(405, 'Método não autorizado.');
             return;
         }
