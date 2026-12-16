@@ -601,6 +601,23 @@ dialog::backdrop { background: rgba(2, 16, 36, 0.46); backdrop-filter: blur(6px)
 .file-button:focus-within { outline: 2px solid var(--primary); }
 .photo-controls .text-button { margin-left: 7px; }
 .photo-controls p { margin-top: 4px; }
+.photo-edit-button { margin-top: 9px; min-height: 38px; padding: 6px 11px; }
+.photo-edit-button .icon { width: 16px; height: 16px; }
+.photo-editor { margin: -5px 0 17px; padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: rgba(248, 250, 252, .94); }
+.photo-editor > p { margin-bottom: 10px; }
+.photo-crop-frame { position: relative; width: min(100%, 520px); aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid rgba(15, 23, 42, .14); border-radius: 10px; background: repeating-conic-gradient(#e8eef5 0% 25%, #f8fafc 0% 50%) 50% / 20px 20px; cursor: grab; touch-action: none; user-select: none; }
+.photo-crop-frame:active { cursor: grabbing; }
+.photo-crop-frame img { position: absolute; inset: 0 auto auto 0; max-width: none; pointer-events: none; user-select: none; }
+.photo-pan-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: min(100%, 520px); margin-top: 12px; }
+.photo-pan-controls label { display: grid; grid-template-columns: auto minmax(60px, 1fr) 42px; align-items: center; gap: 8px; font-size: .82rem; font-weight: 600; }
+.photo-pan-controls input { width: 100%; accent-color: var(--primary); }
+.photo-pan-controls output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.photo-zoom-control { display: grid; grid-template-columns: auto minmax(100px, 1fr) 54px; align-items: center; gap: 12px; width: min(100%, 520px); margin-top: 12px; font-size: .875rem; font-weight: 600; }
+.photo-zoom-control input { width: 100%; accent-color: var(--primary); }
+.photo-zoom-control output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.photo-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: min(100%, 520px); margin-top: 12px; }
+.photo-editor-actions > span { flex: 1; }
+.photo-editor-actions .button, .photo-editor-actions .text-button { min-height: 38px; padding: 7px 11px; font-size: .82rem; }
 
 .section-switch { display: flex; gap: 5px; padding: 0 14px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .section-switch button { min-height: 44px; padding: 10px 12px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted); font-weight: 570; font-size: .875rem; white-space: nowrap; }
@@ -959,7 +976,7 @@ dialog::backdrop { background: rgba(2, 16, 36, 0.46); backdrop-filter: blur(6px)
 .product-open { display: block; width: 100%; border: 0; padding: 0; background: #ffffff; text-align: left; }
 .product-open:focus-visible { outline-offset: -4px; }
 .product-open:hover strong { text-decoration: underline; }
-.product-image { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 4/3; max-height: 205px; overflow: hidden; background: rgba(236, 243, 250, 0.85); color: var(--denim); }
+.product-image { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 4/3; overflow: hidden; background: rgba(236, 243, 250, 0.85); color: var(--denim); }
 .product-image img { width: 100%; height: 100%; object-fit: contain; }
 .product-image > .icon { width: 42px; height: 42px; }
 .product-image small { position: absolute; bottom: 8px; right: 8px; padding: 2px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.92); color: var(--navy); font-size: .72rem; font-weight: 600; }
@@ -972,6 +989,10 @@ dialog::backdrop { background: rgba(2, 16, 36, 0.46); backdrop-filter: blur(6px)
   .product-copy strong { font-size: .9rem; }
   .product-copy small { font-size: .72rem; }
   .product-stock { font-size: .75rem; }
+  .photo-pan-controls { grid-template-columns: 1fr; gap: 8px; }
+  .photo-editor-actions > span { display: none; }
+  .photo-editor-actions { align-items: stretch; }
+  .photo-editor-actions .button { flex: 1; }
 }
 
 .catalog-original { margin-bottom: 15px; }

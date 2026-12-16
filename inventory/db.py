@@ -43,7 +43,11 @@ CREATE TABLE IF NOT EXISTS items (
  model TEXT NOT NULL DEFAULT '', specifications TEXT NOT NULL DEFAULT '',
  mode TEXT NOT NULL CHECK(mode IN ('bulk','individual')), unit TEXT NOT NULL DEFAULT 'un',
  minimum INTEGER NOT NULL DEFAULT 0 CHECK(minimum>=0), target INTEGER NOT NULL DEFAULT 0 CHECK(target>=minimum),
- photo_id TEXT REFERENCES photos(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ photo_id TEXT REFERENCES photos(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ photo_crop_x REAL NOT NULL DEFAULT 50 CHECK(photo_crop_x BETWEEN 0 AND 100),
+ photo_crop_y REAL NOT NULL DEFAULT 50 CHECK(photo_crop_y BETWEEN 0 AND 100),
+ photo_zoom REAL NOT NULL DEFAULT 1 CHECK(photo_zoom BETWEEN 1 AND 3),
+ photo_crop_enabled INTEGER NOT NULL DEFAULT 0 CHECK(photo_crop_enabled IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS item_photos (
  id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
@@ -113,19 +117,45 @@ def inicializar_banco(caminho):
     """Cria tabelas e índices e garante a localização inicial do inventário."""
     with closing(conectar_banco(caminho)) as conexao:
         versao = conexao.execute("PRAGMA user_version").fetchone()[0]
-        if versao not in (0, 1, 2):
+        if versao not in (0, 1, 2, 3):
             raise RuntimeError("Versão de banco incompatível; não inicializado.")
+        colunas_de_enquadramento = {
+            "photo_crop_x",
+            "photo_crop_y",
+            "photo_zoom",
+            "photo_crop_enabled",
+        }
+        if versao == 3:
+            colunas_existentes = {
+                coluna[1] for coluna in conexao.execute("PRAGMA table_info(items)")
+            }
+            if not colunas_de_enquadramento.issubset(colunas_existentes):
+                raise RuntimeError("Esquema da versão 3 incompatível; não inicializado.")
         conexao.execute("PRAGMA journal_mode=WAL")
         conexao.executescript(ESQUEMA_BANCO)
         if versao < 2:
             # Remove o vínculo legado das capas; os registros e arquivos de fotos permanecem.
             conexao.execute("DROP TABLE IF EXISTS illustrations")
-            conexao.execute("PRAGMA user_version=2")
+        if versao < 3:
+            colunas_existentes = {
+                coluna[1] for coluna in conexao.execute("PRAGMA table_info(items)")
+            }
+            definicoes_de_colunas = {
+                "photo_crop_x": "REAL NOT NULL DEFAULT 50 CHECK(photo_crop_x BETWEEN 0 AND 100)",
+                "photo_crop_y": "REAL NOT NULL DEFAULT 50 CHECK(photo_crop_y BETWEEN 0 AND 100)",
+                "photo_zoom": "REAL NOT NULL DEFAULT 1 CHECK(photo_zoom BETWEEN 1 AND 3)",
+                "photo_crop_enabled": "INTEGER NOT NULL DEFAULT 0 CHECK(photo_crop_enabled IN (0,1))",
+            }
+            for nome, definicao in definicoes_de_colunas.items():
+                if nome not in colunas_existentes:
+                    conexao.execute(f"ALTER TABLE items ADD COLUMN {nome} {definicao}")
         colunas_de_analise = {
             coluna[1] for coluna in conexao.execute("PRAGMA table_info(analyses)")
         }
         if "error" not in colunas_de_analise:
             conexao.execute("ALTER TABLE analyses ADD COLUMN error TEXT")
+        if versao < 3:
+            conexao.execute("PRAGMA user_version=3")
         conexao.executemany(
             "INSERT OR IGNORE INTO categories(name,created_at) VALUES(?,?)",
             [(nome, agora_utc()) for nome in (

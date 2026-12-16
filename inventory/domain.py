@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -19,6 +20,26 @@ def ler_texto(dados, campo, limite=160, obrigatorio=False, padrao=""):
             f"Campo {campo}: texto inválido ou acima de {limite} caracteres."
         )
     return valor.strip()
+
+
+def ler_foco_da_foto(dados, campo, minimo, maximo, padrao):
+    valor = dados.get(campo, padrao)
+    if isinstance(valor, bool):
+        raise ErroDaAplicacao("Ajuste de imagem inválido.")
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        raise ErroDaAplicacao("Ajuste de imagem inválido.")
+    if not math.isfinite(numero) or not minimo <= numero <= maximo:
+        raise ErroDaAplicacao("Ajuste de imagem fora do limite permitido.")
+    return round(numero, 2)
+
+
+def ler_modo_de_recorte(dados, padrao=False):
+    valor = dados.get("photo_crop_enabled", padrao)
+    if not isinstance(valor, bool):
+        raise ErroDaAplicacao("Ajuste de imagem inválido.")
+    return int(valor)
 
 
 def ler_inteiro(dados, campo, minimo=0, maximo=1000000, padrao=None):
@@ -323,12 +344,16 @@ def cadastrar_item(dados):
     if tipo_de_controle == "individual" and unidade != "un":
         raise ErroDaAplicacao("Equipamentos individuais devem usar a unidade 'un'.")
     id_da_foto = dados.get("photo_id") or None
+    foco_x = ler_foco_da_foto(dados, "photo_crop_x", 0, 100, 50)
+    foco_y = ler_foco_da_foto(dados, "photo_crop_y", 0, 100, 50)
+    zoom = ler_foco_da_foto(dados, "photo_zoom", 1, 3, 1)
+    recorte_ativo = ler_modo_de_recorte(dados)
     if id_da_foto and not obter_banco().execute("SELECT 1 FROM photos WHERE id=?", (str(id_da_foto),)).fetchone():
         raise ErroDaAplicacao("Foto não encontrada.")
     instante = agora_utc()
     id_do_item = obter_banco().execute(
-        "INSERT INTO items(sku,name,category,manufacturer,model,specifications,mode,unit,minimum,target,photo_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (sku, campos["name"], campos["category"], campos["manufacturer"], campos["model"], campos["specifications"], tipo_de_controle, unidade, minimo, meta, id_da_foto, instante, instante),
+        "INSERT INTO items(sku,name,category,manufacturer,model,specifications,mode,unit,minimum,target,photo_id,photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (sku, campos["name"], campos["category"], campos["manufacturer"], campos["model"], campos["specifications"], tipo_de_controle, unidade, minimo, meta, id_da_foto, foco_x, foco_y, zoom, recorte_ativo, instante, instante),
     ).lastrowid
     if tipo_de_controle == "bulk":
         quantidade = ler_inteiro(dados, "quantity", padrao=0)
@@ -358,6 +383,10 @@ def atualizar_item(item_id, dados):
         if not obter_banco().execute("SELECT 1 FROM photos WHERE id=?", (id_da_foto,)).fetchone():
             raise ErroDaAplicacao("Foto não encontrada.", 404)
         campos_atualizados["photo_id"] = id_da_foto
+    campos_atualizados["photo_crop_x"] = ler_foco_da_foto(dados, "photo_crop_x", 0, 100, cadastro_atual["photo_crop_x"])
+    campos_atualizados["photo_crop_y"] = ler_foco_da_foto(dados, "photo_crop_y", 0, 100, cadastro_atual["photo_crop_y"])
+    campos_atualizados["photo_zoom"] = ler_foco_da_foto(dados, "photo_zoom", 1, 3, cadastro_atual["photo_zoom"])
+    campos_atualizados["photo_crop_enabled"] = ler_modo_de_recorte(dados, bool(cadastro_atual["photo_crop_enabled"]))
     for chave, limite in (("name", 180), ("category", 80), ("manufacturer", 100), ("model", 120), ("specifications", 3000), ("unit", 20)):
         campos_atualizados[chave] = ler_texto(dados, chave, limite, chave in ("name", "category", "unit"), padrao=cadastro_atual[chave])
     campos_atualizados["category"] = validar_categoria_oficial(campos_atualizados["category"])

@@ -401,6 +401,7 @@ async function renderizar_tela() {
  if (telaAtual === 'users') conteudoHtml = montar_tela_de_usuarios((await chamar_api('/users')).users);
  if (versaoDaRenderizacao !== estado.versao) return;
  areaDeConteudo.innerHTML = conteudoHtml;
+ if(telaAtual==='inventory')aplicar_enquadramentos_do_catalogo(areaDeConteudo);
  window.LiquidGlassEngine?.initLiquidGlass(areaDeConteudo);
  if (telaAtual === 'inventory') {
   consultar_elemento('#inventory-search').addEventListener('input', evento => {
@@ -420,7 +421,10 @@ function buscar_itens() {
 async function renderizar_apenas_itens() {
  if (estado.tela !== 'inventory') return;
  const versaoDaRenderizacao = ++estado.versao, dadosDoCatalogo = await buscar_itens();
- if (estado.tela === 'inventory' && versaoDaRenderizacao === estado.versao && consultar_elemento('#items-table')) consultar_elemento('#items-table').innerHTML = montar_tabela_de_itens(dadosDoCatalogo);
+ if (estado.tela === 'inventory' && versaoDaRenderizacao === estado.versao && consultar_elemento('#items-table')) {
+  consultar_elemento('#items-table').innerHTML = montar_tabela_de_itens(dadosDoCatalogo);
+  aplicar_enquadramentos_do_catalogo(consultar_elemento('#items-table'));
+ }
 }
 function montar_barra_de_ferramentas() {
  return `<div class="toolbar"><label class="search-field">${criar_icone_svg('search')}<input id="inventory-search" type="search" aria-label="Pesquisar inventário" placeholder="Buscar por nome, código ou modelo" value="${escapar_html(estado.busca)}"></label>
@@ -430,12 +434,38 @@ function montar_barra_de_ferramentas() {
  <label>Categoria<select id="category-filter"><option value="">Todas as categorias</option>${estado.resumo.categories.map(categoria=>`<option>${escapar_html(categoria)}</option>`).join('')}</select></label>
  <label>Situação<select id="low-filter"><option value="">Todas as situações</option><option value="1">Precisa de reposição</option></select></label></div>`;
 }
+function aplicar_enquadramento_no_catalogo(imagem) {
+ const quadro=imagem.parentElement;
+ if(!imagem.complete){
+  if(imagem.dataset.cropLoadListener!=='1'){
+   imagem.dataset.cropLoadListener='1';
+   imagem.addEventListener('load',()=>{delete imagem.dataset.cropLoadListener;aplicar_enquadramento_no_catalogo(imagem);},{once:true});
+  }
+  return;
+ }
+ if(!imagem.naturalWidth || !quadro?.clientWidth || !quadro?.clientHeight)return;
+ if(imagem.dataset.cropEnabled!=='1'){
+  imagem.style.position='';imagem.style.left='';imagem.style.top='';imagem.style.width='100%';imagem.style.height='100%';imagem.style.maxWidth='';imagem.style.objectFit='contain';imagem.style.transform='none';
+  return;
+ }
+ const largura=quadro.clientWidth,altura=quadro.clientHeight,zoom=Number(imagem.dataset.zoom)||1;
+ const escala=Math.max(largura/imagem.naturalWidth,altura/imagem.naturalHeight)*zoom;
+ const larguraRenderizada=imagem.naturalWidth*escala,alturaRenderizada=imagem.naturalHeight*escala;
+ const sobraX=Math.max(0,larguraRenderizada-largura),sobraY=Math.max(0,alturaRenderizada-altura);
+ const x=Math.max(0,Math.min(100,Number(imagem.dataset.cropX)||0)),y=Math.max(0,Math.min(100,Number(imagem.dataset.cropY)||0));
+ imagem.style.position='absolute';imagem.style.maxWidth='none';imagem.style.width=larguraRenderizada+'px';imagem.style.height=alturaRenderizada+'px';imagem.style.left=(-sobraX*x/100)+'px';imagem.style.top=(-sobraY*y/100)+'px';imagem.style.objectFit='fill';imagem.style.transform='none';
+}
+function aplicar_enquadramentos_do_catalogo(raiz=document) {
+ consultar_elementos('.product-image img',raiz).forEach(aplicar_enquadramento_no_catalogo);
+}
+window.addEventListener('resize',()=>aplicar_enquadramentos_do_catalogo());
+
 function montar_tabela_de_itens(dadosDoCatalogo) {
  if (!dadosDoCatalogo.items.length) {
   const haFiltrosAtivos = estado.busca || estado.categoria || estado.somenteEstoqueBaixo;
   return montar_estado_vazio(haFiltrosAtivos?'Nenhum item encontrado':'Inventário vazio',haFiltrosAtivos?'Ajuste a busca ou os filtros.':tem_permissao('write')?'Use “Cadastrar item” para registrar o primeiro equipamento.':'Os equipamentos cadastrados aparecerão aqui.');
  }
- return `<div class="product-grid">${dadosDoCatalogo.items.map(item=>`<article class="product-card"><button class="product-open" data-action="detail" data-id="${item.id}" aria-label="${escapar_html(item.name)}"><span class="product-image">${item.photo_id?`<img loading="lazy" alt="" src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}">`:criar_icone_svg(item.mode==='individual'?'monitor':'box')}</span><span class="product-copy"><small>${escapar_html(item.category)}</small><strong>${escapar_html(item.name)}</strong><small>${escapar_html(item.sku)} · ${item.mode==='individual'?'Individual':'Por quantidade'}</small></span></button><div class="product-stock"><span>${item.available} ${escapar_html(item.unit)} disponíveis</span>${montar_selo_estoque(item)}</div></article>`).join('')}</div>
+ return `<div class="product-grid">${dadosDoCatalogo.items.map(item=>`<article class="product-card"><button class="product-open" data-action="detail" data-id="${item.id}" aria-label="${escapar_html(item.name)}"><span class="product-image">${item.photo_id?`<img data-crop-enabled="${item.photo_crop_enabled?1:0}" data-crop-x="${item.photo_crop_x??50}" data-crop-y="${item.photo_crop_y??50}" data-zoom="${item.photo_zoom??1}" loading="lazy" alt="" src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}">`:criar_icone_svg(item.mode==='individual'?'monitor':'box')}</span><span class="product-copy"><small>${escapar_html(item.category)}</small><strong>${escapar_html(item.name)}</strong><small>${escapar_html(item.sku)} · ${item.mode==='individual'?'Individual':'Por quantidade'}</small></span></button><div class="product-stock"><span>${item.available} ${escapar_html(item.unit)} disponíveis</span>${montar_selo_estoque(item)}</div></article>`).join('')}</div>
  <div class="table-footer"><span>${dadosDoCatalogo.total} ${dadosDoCatalogo.total===1?'item encontrado':'itens encontrados'}</span>${dadosDoCatalogo.pages>1?`<div class="pagination"><button class="text-button" data-action="prev-page" ${dadosDoCatalogo.page<=1?'disabled':''}>Anterior</button><span>${dadosDoCatalogo.page} / ${dadosDoCatalogo.pages}</span><button class="text-button" data-action="next-page" ${dadosDoCatalogo.page>=dadosDoCatalogo.pages?'disabled':''}>Próxima</button></div>`:''}</div>`;
 }
 function montar_tabela_de_devolucoes_pendentes(devolucoes) {
@@ -495,7 +525,7 @@ async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
  await garantir_localizacoes();
  const detalhes = await chamar_api('/items/'+idDoItem), item = detalhes.item;
  const imagem = item.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}" alt="Foto do item">`:criar_icone_svg(item.mode==='individual'?'monitor':'box');
- const botoesDeAcao = (tem_permissao('move')?criar_botao('Movimentar','move','activity',true,`data-id="${item.id}" ${idDoPatrimonio?`data-asset="${idDoPatrimonio}"`:''}`):'') + criar_botao('Etiquetas QR','labels','scan',false,`data-id="${item.id}"`);
+ const botoesDeAcao = (tem_permissao('write')&&item.photo_id?criar_botao('Ajustar destaque','edit-crop','edit',false,`data-id="${item.id}"`):'') + (tem_permissao('move')?criar_botao('Movimentar','move','activity',true,`data-id="${item.id}" ${idDoPatrimonio?`data-asset="${idDoPatrimonio}"`:''}`):'') + criar_botao('Etiquetas QR','labels','scan',false,`data-id="${item.id}"`);
  const conteudoDoDetalhe = `<div class="detail-intro"><span class="detail-image">${imagem}</span><div><strong>${escapar_html(item.sku)}</strong><small>${escapar_html(item.category)}</small></div>${montar_selo_estoque(item)}</div>
  <div class="section-switch" role="group" aria-label="Informações do item"><button data-detail-tab="stock" aria-pressed="true">Estoque</button><button data-detail-tab="info" aria-pressed="false">Ficha técnica</button><button data-detail-tab="history" aria-pressed="false">Histórico</button></div>
  <section data-detail-panel="stock"><div class="detail-toolbar">${botoesDeAcao}</div><dl class="detail-stats">${montar_dado_da_ficha('Disponível',item.available+' '+item.unit)}${montar_dado_da_ficha('Em uso',item.assigned+' '+item.unit)}${montar_dado_da_ficha('Mínimo',item.minimum)}${montar_dado_da_ficha('Meta',item.target)}</dl>${montar_saldos_do_item(detalhes,idDoPatrimonio)}</section>
@@ -506,8 +536,19 @@ async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
 
 function montar_secao_de_fotos(item) {
  return `<section class="photo-zone"><div class="photo-preview" id="photo-preview">${item?.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}" alt="Imagem atual do catálogo">`:criar_icone_svg('camera')}</div><div class="photo-controls"><label class="file-button">${criar_icone_svg('camera')} Anexar fotos<input id="photo-input" multiple type="file" accept="image/*"></label> <label class="file-button mobile-capture">Tirar foto<input id="camera-input" type="file" accept="image/*" capture="environment"></label>
+ <button class="button photo-edit-button" id="edit-photo-crop" type="button" aria-controls="photo-editor" aria-expanded="false" ${item?.photo_id?'':'disabled'}>${criar_icone_svg('edit')}<span id="photo-edit-label">Ajustar destaque</span></button>
  ${estado.recursos.vision?'<button class="text-button" id="analyze-photo" type="button" disabled>Sugerir dados com IA</button><div id="ai-resultado" hidden class="notice" role="status" aria-live="polite"></div>':''}
- <p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será exibida no catálogo.'}</p></div></section><div id="added-photos" class="added-photos"></div>`;
+ <p id="photo-status" class="small" role="status">${item?.photo_id?'As novas fotos serão adicionadas à galeria.':'A primeira foto será exibida no catálogo.'}</p></div></section>
+ <section class="photo-editor" id="photo-editor" aria-label="Ajuste da imagem do catálogo" hidden>
+  <p class="small">Arraste a imagem para escolher o destaque. Use os controles para ajustar posição e zoom.</p>
+  <div class="photo-crop-frame" id="photo-crop-frame"><img id="photo-crop-image" alt="Prévia do enquadramento no catálogo"></div>
+  <div class="photo-pan-controls">
+   <label>Horizontal <input id="photo-position-x" type="range" min="0" max="100" step="1" value="50"><output id="photo-position-x-value">50%</output></label>
+   <label>Vertical <input id="photo-position-y" type="range" min="0" max="100" step="1" value="50"><output id="photo-position-y-value">50%</output></label>
+  </div>
+  <label class="photo-zoom-control">Zoom <input id="photo-zoom" type="range" min="1" max="3" step="0.01" value="1"><output id="photo-zoom-value">100%</output></label>
+  <div class="photo-editor-actions"><button class="text-button" id="reset-photo-crop" type="button">Mostrar foto inteira</button><span></span><button class="button" id="cancel-photo-crop" type="button">Cancelar</button><button class="button primary" id="apply-photo-crop" type="button">Aplicar destaque</button></div>
+ </section><div id="added-photos" class="added-photos"></div>`;
 }
 function montar_html_do_formulario_de_item(item = null) {
  const categorias = estado.resumo.categories || [];
@@ -597,7 +638,7 @@ function montar_html_do_formulario_de_item(item = null) {
   </div>
  </form>`;
 }
-async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false) {
+async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false, abrirAjusteDeFoto = false) {
  await garantir_localizacoes();
  const detalhesDoCadastro = idDoItem ? await chamar_api('/items/'+idDoItem) : null;
  const item = detalhesDoCadastro?.item || null;
@@ -610,7 +651,9 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
   consultar_elemento('#added-photos',form).append(thumb);
  }
  const fotosAnexadas = [];
- let etapa = 'identity', idDaFoto = null, emProcessamento = false;
+ let etapa = 'identity', idDaFoto = null, idDaCapa=item?.photo_id||null, emProcessamento = false;
+ let recorteSalvo={x:item?.photo_crop_x??50,y:item?.photo_crop_y??50,zoom:item?.photo_zoom??1,enabled:Boolean(item?.photo_crop_enabled)};
+ let recorteTemporario={...recorteSalvo};
  function mostrarEtapa(novaEtapa) {
   etapa = novaEtapa;
   consultar_elementos('[data-step]',form).forEach(painel=>painel.setAttribute('aria-pressed',String(painel.dataset.step===etapa)));
@@ -645,8 +688,73 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
  [minimoPermitido,metaDeReposicao].forEach(campo=>campo.addEventListener('input',validarMeta));
  {
   const botaoDeAnalise = consultar_elemento('#analyze-photo',form), estadoDaFoto = consultar_elemento('#photo-status',form), campoDeFoto = consultar_elemento('#photo-input',form);
+  const botaoDeRecorte=consultar_elemento('#edit-photo-crop',form),rotuloDoRecorte=consultar_elemento('#photo-edit-label',form),editorDeRecorte=consultar_elemento('#photo-editor',form),quadroDeRecorte=consultar_elemento('#photo-crop-frame',form),imagemDeRecorte=consultar_elemento('#photo-crop-image',form),zoomDaFoto=consultar_elemento('#photo-zoom',form),valorDoZoom=consultar_elemento('#photo-zoom-value',form),posicaoX=consultar_elemento('#photo-position-x',form),valorX=consultar_elemento('#photo-position-x-value',form),posicaoY=consultar_elemento('#photo-position-y',form),valorY=consultar_elemento('#photo-position-y-value',form);
   const seletoresDeFoto = [campoDeFoto,consultar_elemento('#camera-input',form)];
   const desativarCamposDeFoto = desativados => seletoresDeFoto.forEach(seletor=>{seletor.disabled=desativados;});
+  const urlDaFoto=id=>montar_url_da_api('/photos/'+id);
+  const atualizarEstiloDaMiniatura=()=>{
+   const imagem=consultar_elemento('#photo-preview img',form);
+   if(imagem){imagem.dataset.cropEnabled=recorteSalvo.enabled?'1':'0';imagem.dataset.cropX=recorteSalvo.x;imagem.dataset.cropY=recorteSalvo.y;imagem.dataset.zoom=recorteSalvo.zoom;aplicar_enquadramento_no_catalogo(imagem);}
+  };
+  const atualizarImagemPrincipal=id=>{
+   idDaCapa=id;
+   consultar_elemento('#photo-preview',form).innerHTML=`<img src="${escapar_html(urlDaFoto(id))}" alt="Imagem atual do catálogo">`;
+   botaoDeRecorte.disabled=false;atualizarEstiloDaMiniatura();
+  };
+  const redesenharRecorte=()=>{
+   const imagem=imagemDeRecorte,largura=quadroDeRecorte.clientWidth,altura=quadroDeRecorte.clientHeight;
+   if(!imagem.complete||!imagem.naturalWidth||!largura||!altura)return;
+   if(!recorteTemporario.enabled){
+    imagem.style.width='100%';imagem.style.height='100%';imagem.style.left='0';imagem.style.top='0';imagem.style.objectFit='contain';
+   }else{
+    const escala=Math.max(largura/imagem.naturalWidth,altura/imagem.naturalHeight)*recorteTemporario.zoom;
+    const larguraRenderizada=imagem.naturalWidth*escala,alturaRenderizada=imagem.naturalHeight*escala;
+    const sobraX=Math.max(0,larguraRenderizada-largura),sobraY=Math.max(0,alturaRenderizada-altura);
+    imagem.style.width=larguraRenderizada+'px';imagem.style.height=alturaRenderizada+'px';imagem.style.left=(-sobraX*recorteTemporario.x/100)+'px';imagem.style.top=(-sobraY*recorteTemporario.y/100)+'px';imagem.style.objectFit='fill';
+   }
+   zoomDaFoto.value=String(recorteTemporario.zoom);valorDoZoom.value=Math.round(recorteTemporario.zoom*100)+'%';
+   posicaoX.value=String(Math.round(recorteTemporario.x));valorX.value=posicaoX.value+'%';posicaoY.value=String(Math.round(recorteTemporario.y));valorY.value=posicaoY.value+'%';
+  };
+  const abrirEditorDeRecorte=()=>{
+   if(!idDaCapa)return;
+   recorteTemporario={...recorteSalvo};editorDeRecorte.hidden=false;
+   imagemDeRecorte.src=urlDaFoto(idDaCapa);redesenharRecorte();
+   rotuloDoRecorte.textContent='Fechar ajuste';botaoDeRecorte.setAttribute('aria-expanded','true');
+   requestAnimationFrame(redesenharRecorte);
+  };
+  const fecharEditorDeRecorte=aplicar=>{
+   if(aplicar)recorteSalvo={...recorteTemporario};else recorteTemporario={...recorteSalvo};
+   editorDeRecorte.hidden=true;rotuloDoRecorte.textContent='Ajustar destaque';botaoDeRecorte.setAttribute('aria-expanded','false');
+   atualizarEstiloDaMiniatura();
+   if(aplicar)estadoDaFoto.textContent=recorteSalvo.enabled?'Enquadramento atualizado. Confirme o cadastro para salvar.':'A foto inteira será exibida. Confirme o cadastro para salvar.';
+  };
+  botaoDeRecorte.addEventListener('click',()=>editorDeRecorte.hidden?abrirEditorDeRecorte():fecharEditorDeRecorte(false));
+  consultar_elemento('#cancel-photo-crop',form).addEventListener('click',()=>fecharEditorDeRecorte(false));
+  consultar_elemento('#apply-photo-crop',form).addEventListener('click',()=>fecharEditorDeRecorte(true));
+  consultar_elemento('#reset-photo-crop',form).addEventListener('click',()=>{recorteTemporario={x:50,y:50,zoom:1,enabled:false};redesenharRecorte();});
+  posicaoX.addEventListener('input',()=>{recorteTemporario.x=Number(posicaoX.value);recorteTemporario.enabled=true;redesenharRecorte();});
+  posicaoY.addEventListener('input',()=>{recorteTemporario.y=Number(posicaoY.value);recorteTemporario.enabled=true;redesenharRecorte();});
+  zoomDaFoto.addEventListener('input',()=>{recorteTemporario.zoom=Number(zoomDaFoto.value);recorteTemporario.enabled=true;redesenharRecorte();});
+  imagemDeRecorte.addEventListener('load',redesenharRecorte);
+  const observadorDoRecorte=new ResizeObserver(redesenharRecorte);
+  observadorDoRecorte.observe(quadroDeRecorte);
+  dialog.addEventListener('close',()=>observadorDoRecorte.disconnect(),{once:true});
+  let arraste=null;
+  quadroDeRecorte.addEventListener('pointerdown',evento=>{
+   if(editorDeRecorte.hidden||!imagemDeRecorte.naturalWidth)return;
+   recorteTemporario.enabled=true;redesenharRecorte();
+   arraste={x:evento.clientX,y:evento.clientY,focusX:recorteTemporario.x,focusY:recorteTemporario.y,overflowX:Math.max(0,imagemDeRecorte.width-quadroDeRecorte.clientWidth),overflowY:Math.max(0,imagemDeRecorte.height-quadroDeRecorte.clientHeight)};
+   quadroDeRecorte.setPointerCapture(evento.pointerId);
+  });
+  quadroDeRecorte.addEventListener('pointermove',evento=>{
+   if(!arraste)return;
+   if(arraste.overflowX)recorteTemporario.x=Math.max(0,Math.min(100,arraste.focusX-(evento.clientX-arraste.x)/arraste.overflowX*100));
+   if(arraste.overflowY)recorteTemporario.y=Math.max(0,Math.min(100,arraste.focusY-(evento.clientY-arraste.y)/arraste.overflowY*100));
+   redesenharRecorte();
+  });
+  quadroDeRecorte.addEventListener('pointerup',()=>{arraste=null;});
+  quadroDeRecorte.addEventListener('pointercancel',()=>{arraste=null;});
+  atualizarEstiloDaMiniatura();
   const atualizarModo = () => {
    const individual = form.elements.mode.value === 'individual';
    consultar_elemento('#serials-group',form).hidden = !individual; consultar_elemento('#condition-group',form).hidden = !individual;
@@ -671,8 +779,9 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
       const resultado=await chamar_api('/photos',{method:'POST',data:{data_url}});
       fotosAnexadas.push(resultado.id);
       idDaFoto ||= resultado.id;
+      if(!idDaCapa&&fotosAnexadas.length===1)atualizarImagemPrincipal(resultado.id);
       const thumb=document.createElement('img');
-      thumb.src=montar_url_da_api('/photos/'+resultado.id);
+      thumb.src=urlDaFoto(resultado.id);
       thumb.alt='Foto anexada '+fotosAnexadas.length;
       consultar_elemento('#added-photos',form).append(thumb);
      } catch(erro) { falhas.push(arquivo.name+' · '+erro.message); }
@@ -734,6 +843,7 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
    finally {emProcessamento=false;botaoDeAnalise.disabled=!idDaFoto;next.disabled=false;desativarCamposDeFoto(false);botaoDeAnalise.textContent='Sugerir dados com IA';botaoDeAnalise.removeAttribute('aria-busy');}
   }));
   if(iniciarPelaFoto)campoDeFoto.click();
+  if(abrirAjusteDeFoto&&idDaCapa)botaoDeRecorte.click();
  }
  form.addEventListener('submit',evento=>{
   evento.preventDefault();
@@ -754,6 +864,7 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
     dadosEnviados.photo_ids=fotosAnexadas;
     if(!item?.photo_id) dadosEnviados.photo_id=fotosAnexadas[0];
    }
+   dadosEnviados.photo_crop_x=recorteSalvo.x;dadosEnviados.photo_crop_y=recorteSalvo.y;dadosEnviados.photo_zoom=recorteSalvo.zoom;dadosEnviados.photo_crop_enabled=recorteSalvo.enabled;
    dadosEnviados.unit=form.elements.unit.value;
    dadosEnviados.minimum=Number(data.get('minimum'));dadosEnviados.target=Number(data.get('target'));
    if(!item){
@@ -1207,6 +1318,7 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
    case 'lookup': abrir_busca_por_codigo(); break;
    case 'detail': await abrir_detalhe_do_item(idDoRegistro, Number(botaoDeAcao.dataset.asset) || null); break;
    case 'edit-item': await abrir_formulario_de_item(idDoRegistro); break;
+   case 'edit-crop': await abrir_formulario_de_item(idDoRegistro,false,true); break;
    case 'delete-item': {
     const nomeDoItem = consultar_elemento('#modal-title').textContent;
     if (!window.confirm(`Excluir “${nomeDoItem}” permanentemente? O estoque, patrimônio, movimentações e fotos deste item também serão excluídos.`)) break;

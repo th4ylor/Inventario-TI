@@ -53,6 +53,10 @@ interface.
 - **Tabela ou índice:** `inventory/db.py`. Se a estrutura existente mudar,
   acrescente uma migração versionada; não altere dados existentes apenas
   modificando o `CREATE TABLE`.
+- A versão 3 adiciona ao item os campos de enquadramento da foto. Na
+  inicialização, bancos das versões 0 a 2 recebem esses campos sem substituir
+  os registros existentes; a versão 3 só é aceita quando o esquema esperado
+  está presente.
 - **Sugestões de cadastro a partir de uma foto:** `inventory/vision.py`.
 - **Conteúdo, layout ou estilo de uma tela:** `web/app.js`, `web/index.html` e
   `web/app.css`.

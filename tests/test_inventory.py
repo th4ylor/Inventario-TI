@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
@@ -26,7 +27,7 @@ class TestesDoInventario(unittest.TestCase):
             "DATABASE": str(self.raiz_temporaria / "test.sqlite3"), "PHOTO_DIR": str(self.raiz_temporaria / "photos"),
             "SECRET_KEY": "test-only-session-key-" * 3, "INTEGRATION_ENABLED": True,
             "INTEGRATION_SHARED_KEY": "test-integration-key-" * 3,
-            "OPENAI_API_KEY": "", "SMTP_HOST": "", "APP_ENV": "development"})
+            "OPENAI_API_KEY": "", "GROQ_API_KEY": "", "SMTP_HOST": "", "APP_ENV": "development"})
         self.cliente = self.aplicacao.test_client()
         self.token_csrf = self.cliente.get('/api/public-status').json['csrf']
         resultado = self.cliente.post('/api/auth/setup', json={'username':'test-admin','name':'Administrador de teste','password':'temporary-testing-password'}, headers={'X-CSRF-Token':self.token_csrf})
@@ -104,7 +105,7 @@ class TestesDoInventario(unittest.TestCase):
     def test_migracao_v1_remove_vinculos_de_capas_e_preserva_fotos_e_itens(self):
         database = self.raiz_temporaria / 'legacy.sqlite3'
         inicializar_banco(str(database))
-        with sqlite3.connect(database) as conexao:
+        with closing(sqlite3.connect(database)) as conexao, conexao:
             conexao.execute(
                 'INSERT INTO photos VALUES(?,?,?,?)',
                 ('a' * 32, 'original.jpg', 'test-admin', '2026-01-01T00:00:00+00:00'),
@@ -131,8 +132,8 @@ class TestesDoInventario(unittest.TestCase):
 
         inicializar_banco(str(database))
 
-        with sqlite3.connect(database) as conexao:
-            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 2)
+        with closing(sqlite3.connect(database)) as conexao, conexao:
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
             self.assertIsNone(
                 conexao.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name='illustrations'"
@@ -143,6 +144,60 @@ class TestesDoInventario(unittest.TestCase):
                 'a' * 32,
             )
             self.assertEqual(conexao.execute('SELECT COUNT(*) FROM photos').fetchone()[0], 2)
+
+    def test_migracao_v2_para_v3_preserva_itens_e_adiciona_enquadramento(self):
+        database = self.raiz_temporaria / 'version-2.sqlite3'
+        with closing(sqlite3.connect(database)) as conexao, conexao:
+            conexao.execute(
+                'CREATE TABLE items ('
+                'id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, '
+                'category TEXT NOT NULL, manufacturer TEXT NOT NULL DEFAULT \'\', '
+                'model TEXT NOT NULL DEFAULT \'\', specifications TEXT NOT NULL DEFAULT \'\', '
+                'mode TEXT NOT NULL, unit TEXT NOT NULL DEFAULT \'un\', '
+                'minimum INTEGER NOT NULL DEFAULT 0, target INTEGER NOT NULL DEFAULT 0, '
+                'photo_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)'
+            )
+            conexao.execute(
+                "INSERT INTO items(sku,name,category,mode,created_at,updated_at) "
+                "VALUES('PRESERVE-1','Item preservado','Rede','bulk','created','updated')"
+            )
+            conexao.execute('PRAGMA user_version=2')
+
+        inicializar_banco(str(database))
+
+        with closing(sqlite3.connect(database)) as conexao, conexao:
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(
+                conexao.execute(
+                    'SELECT sku,name,photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled '
+                    'FROM items'
+                ).fetchone(),
+                ('PRESERVE-1', 'Item preservado', 50.0, 50.0, 1.0, 0),
+            )
+
+    def test_banco_v3_existente_e_aceito_sem_perder_enquadramento(self):
+        database = self.raiz_temporaria / 'version-3.sqlite3'
+        inicializar_banco(str(database))
+        with closing(sqlite3.connect(database)) as conexao, conexao:
+            conexao.execute(
+                "INSERT INTO items(sku,name,category,mode,created_at,updated_at,"
+                "photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled) "
+                "VALUES('PRESERVE-3','Item com enquadramento','Rede','bulk','created','updated',"
+                "25,75,2,1)"
+            )
+
+        inicializar_banco(str(database))
+
+        with closing(sqlite3.connect(database)) as conexao, conexao:
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(
+                conexao.execute(
+                    'SELECT photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled '
+                    'FROM items WHERE sku=?',
+                    ('PRESERVE-3',),
+                ).fetchone(),
+                (25.0, 75.0, 2.0, 1),
+            )
 
     def test_entrada_sem_motivo_adiciona_estoque_e_registra_historico(self):
         item = self.cadastrar_item_teste(quantidade=0)
