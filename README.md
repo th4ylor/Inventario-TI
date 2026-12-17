@@ -10,7 +10,9 @@ Execute **INICIAR.cmd** e abra **http://127.0.0.1:8790**. As dependências locai
 
 No primeiro acesso, crie seu administrador com senha de pelo menos 12 caracteres. O inventário começa sem equipamentos cadastrados. A única localização inicial é “Sala de TI”; crie armários, prateleiras e caixas na tela de localizações. Nenhuma conta ou equipamento de teste é inserido nos dados reais.
 
-Em outro computador, instale Python 3.12 ou mais recente, execute **CONFIGURAR.cmd** com internet e depois **INICIAR.cmd**. Também é possível usar:
+Em outro computador, instale Python 3.11.2 ou mais recente, execute **CONFIGURAR.cmd** com internet e depois **INICIAR.cmd**. Também é possível usar:
+
+O código e as dependências declaradas foram validados com Python 3.11.2 e 3.12.14; consulte [VALIDACAO.md](docs/VALIDACAO.md) para os resultados.
 
 ```powershell
 python -m venv .venv
@@ -121,7 +123,7 @@ No Windows, use um caminho como `D:\backup-inventario\inventory.sqlite3`. O coma
 
 ### No novo servidor
 
-1. Instale Python 3.12 ou mais recente e transfira o pacote de distribuição (`dist/inventario-ti-casanova.zip`) ou uma cópia revisada do código. Extraia o projeto em um diretório próprio.
+1. Instale Python 3.11.2 ou mais recente e transfira o pacote de distribuição (`dist/inventario-ti-casanova.zip`) ou uma cópia revisada do código. Extraia o projeto em um diretório próprio.
 2. Crie um ambiente virtual e instale as dependências:
 
 ```text

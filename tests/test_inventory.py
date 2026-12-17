@@ -350,8 +350,20 @@ class TestesDoInventario(unittest.TestCase):
         self.aplicacao.config['OPENAI_API_KEY']='test-key-only'
         draft={'name':'Adaptador','category':'Rede','manufacturer':None,'model':None,'serial':None,'specifications':None,'evidence':['Conector visível'],'needs_label':True}
         with patch('inventory.vision.solicitar_analise',return_value=draft) as provider:
-            self.assertEqual(self.enviar_requisicao('/api/photos/'+photo_id+'/analyze',{}).json['draft'],draft)
-            self.assertTrue(self.enviar_requisicao('/api/photos/'+photo_id+'/analyze',{}).json['cached'])
+            inicio=time.monotonic()
+            resposta=self.enviar_requisicao('/api/photos/'+photo_id+'/analyze',{})
+            self.assertEqual(resposta.status_code,202,resposta.json)
+            while time.monotonic()-inicio < 5:
+                estado=self.cliente.get('/api/photos/'+photo_id+'/analysis')
+                if estado.json['status'] != 'processing':
+                    break
+                time.sleep(0.01)
+            self.assertEqual(estado.json['status'],'succeeded',estado.json)
+            self.assertEqual(estado.json['draft'],draft)
+            resposta_em_cache=self.enviar_requisicao('/api/photos/'+photo_id+'/analyze',{})
+            self.assertEqual(resposta_em_cache.status_code,200,resposta_em_cache.json)
+            self.assertTrue(resposta_em_cache.json['cached'])
+            self.assertEqual(resposta_em_cache.json['draft'],draft)
             self.assertEqual(provider.call_count,1)
         self.assertEqual(self.cliente.get('/api/summary').json['catalog_count'],0)
 

@@ -4,7 +4,9 @@ Data: 02/12/2026. Nenhum teste foi executado contra o ERP ou o banco da empresa.
 
 ## Lógica, segurança e persistência
 
-Suíte `python -m unittest discover -s tests -q` com **19 testes aprovados**. Python 3.12.14, Flask 3.1.3, Pillow 12.3.0, qrcode 8.2 e Waitress 3.0.2.
+Execução inicial da suíte `python -m unittest discover -s tests -q`: **19 testes aprovados**. Python 3.12.14, Flask 3.1.3, Pillow 12.3.0, qrcode 8.2 e Waitress 3.0.2.
+
+Em 17/12/2026, a mesma suíte foi executada com **Python 3.11.2** e as versões atualmente declaradas em `requirements.txt` (Flask 3.1.3, Pillow 13.0.0, qrcode 8.2, Waitress 3.0.2 e python-dotenv 1.2.4): **25 testes aprovados**. Essa execução confirma o funcionamento da suíte e dessas dependências nessa versão exata do Python. O teste de análise de imagem foi ajustado para aguardar a resposta assíncrona da aplicação, sem consultar um provedor externo.
 
 Cobertura dos cenários:
 

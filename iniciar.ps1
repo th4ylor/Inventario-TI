@@ -25,6 +25,8 @@ if (-not (Test-Path -LiteralPath $taskPython)) {
     }
     $taskPython = $taskAvailable.Source
 }
+$taskVersion = & $taskPython -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); raise SystemExit(0 if sys.version_info >= (3, 11, 2) else 1)'
+if ($LASTEXITCODE -ne 0) { throw "Python $taskVersion encontrado. Este projeto requer Python 3.11.2 ou mais recente." }
 $env:PYTHONPATH = Join-Path $taskProject '.dependencies'
 Push-Location -LiteralPath $taskProject
 try { & $taskPython -u (Join-Path $taskProject 'server.py') }
