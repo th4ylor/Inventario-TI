@@ -133,7 +133,7 @@ class TestesDoInventario(unittest.TestCase):
         inicializar_banco(str(database))
 
         with closing(sqlite3.connect(database)) as conexao, conexao:
-            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 4)
             self.assertIsNone(
                 conexao.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name='illustrations'"
@@ -166,7 +166,7 @@ class TestesDoInventario(unittest.TestCase):
         inicializar_banco(str(database))
 
         with closing(sqlite3.connect(database)) as conexao, conexao:
-            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 4)
             self.assertEqual(
                 conexao.execute(
                     'SELECT sku,name,photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled '
@@ -189,7 +189,7 @@ class TestesDoInventario(unittest.TestCase):
         inicializar_banco(str(database))
 
         with closing(sqlite3.connect(database)) as conexao, conexao:
-            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(conexao.execute('PRAGMA user_version').fetchone()[0], 4)
             self.assertEqual(
                 conexao.execute(
                     'SELECT photo_crop_x,photo_crop_y,photo_zoom,photo_crop_enabled '

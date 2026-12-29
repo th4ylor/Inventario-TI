@@ -21,12 +21,12 @@ if (-not (Test-Path -LiteralPath $taskPython)) {
 if (-not (Test-Path -LiteralPath $taskPython)) {
     $taskAvailable = Get-Command python -ErrorAction SilentlyContinue
     if (-not $taskAvailable -or $taskAvailable.Source -like '*WindowsApps\python.exe') {
-        throw 'Instale Python 3.12 ou mais recente e execute CONFIGURAR.cmd antes de iniciar.'
+        throw 'Instale Python 3.11.2 ou mais recente e execute CONFIGURAR.cmd antes de iniciar.'
     }
     $taskPython = $taskAvailable.Source
 }
-$taskVersion = & $taskPython -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); raise SystemExit(0 if sys.version_info >= (3, 11, 2) else 1)'
-if ($LASTEXITCODE -ne 0) { throw "Python $taskVersion encontrado. Este projeto requer Python 3.11.2 ou mais recente." }
+$taskVersion = & $taskPython -c 'import sys; print(sys.version_info[:3]); sys.exit(sys.version_info < (3, 11, 2))'
+if ($LASTEXITCODE -ne 0) { throw "O Python encontrado em '$taskPython' e da versao $taskVersion. Este projeto requer Python 3.11.2 ou mais recente. Execute CONFIGURAR.cmd depois de instalar uma versao compativel." }
 $env:PYTHONPATH = Join-Path $taskProject '.dependencies'
 Push-Location -LiteralPath $taskProject
 try { & $taskPython -u (Join-Path $taskProject 'server.py') }

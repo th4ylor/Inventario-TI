@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11, 2) else 1)"
+python -c "import sys; sys.exit(sys.version_info < (3, 11, 2))"
 if errorlevel 1 goto versao
 python -m venv .venv
 if errorlevel 1 goto erro

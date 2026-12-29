@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS audit (
  id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL,
  details TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS providers (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', service_type TEXT NOT NULL,
+ usual_price TEXT NOT NULL DEFAULT '', rating INTEGER CHECK(rating IS NULL OR rating BETWEEN 1 AND 5),
+ status TEXT NOT NULL DEFAULT 'unrated' CHECK(status IN ('recommended','unrated','not_recommended')),
+ notes TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, updated_by TEXT NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS provider_name ON providers(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS provider_service ON providers(service_type COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS movement_item ON movements(item_id,id DESC);
 CREATE INDEX IF NOT EXISTS asset_item ON assets(item_id,state);
 CREATE INDEX IF NOT EXISTS loan_item ON loans(item_id);
@@ -117,7 +126,7 @@ def inicializar_banco(caminho):
     """Cria tabelas e índices e garante a localização inicial do inventário."""
     with closing(conectar_banco(caminho)) as conexao:
         versao = conexao.execute("PRAGMA user_version").fetchone()[0]
-        if versao not in (0, 1, 2, 3):
+        if versao not in (0, 1, 2, 3, 4):
             raise RuntimeError("Versão de banco incompatível; não inicializado.")
         colunas_de_enquadramento = {
             "photo_crop_x",
@@ -154,8 +163,8 @@ def inicializar_banco(caminho):
         }
         if "error" not in colunas_de_analise:
             conexao.execute("ALTER TABLE analyses ADD COLUMN error TEXT")
-        if versao < 3:
-            conexao.execute("PRAGMA user_version=3")
+        if versao < 4:
+            conexao.execute("PRAGMA user_version=4")
         conexao.executemany(
             "INSERT OR IGNORE INTO categories(name,created_at) VALUES(?,?)",
             [(nome, agora_utc()) for nome in (

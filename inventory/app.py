@@ -194,6 +194,58 @@ def create_app(configuracoes_sobrescritas=None):
     def listar_localizacoes_api():
         return {"locations": domain.listar_localizacoes()}
 
+    @aplicacao.get("/api/providers")
+    def listar_prestadores_api():
+        consulta = request.args.get("q", "").strip()[:200]
+        situacao = request.args.get("status", "").strip()
+        if situacao and situacao not in ("recommended", "unrated", "not_recommended"):
+            raise ErroDaAplicacao("Filtro de situação inválido.")
+        sql = "SELECT * FROM providers WHERE (?='' OR name LIKE ? OR service_type LIKE ? OR contact LIKE ?) AND (?='' OR status=?) ORDER BY CASE status WHEN 'not_recommended' THEN 0 WHEN 'recommended' THEN 1 ELSE 2 END, name COLLATE NOCASE"
+        termo = "%" + consulta.replace("%", "\\%").replace("_", "\\_") + "%"
+        registros = obter_banco().execute(sql, (consulta, termo, termo, termo, situacao, situacao)).fetchall()
+        return {"providers": [dict(registro) for registro in registros]}
+
+    @aplicacao.post("/api/providers")
+    @proteger_mutacao("write")
+    def criar_prestador_api():
+        dados = ler_corpo_json()
+        nome = domain.ler_texto(dados, "name", 120, True)
+        servico = domain.ler_texto(dados, "service_type", 160, True)
+        contato = domain.ler_texto(dados, "contact", 240, False)
+        preco = domain.ler_texto(dados, "usual_price", 160, False)
+        observacoes = domain.ler_texto(dados, "notes", 2000, False)
+        avaliacao = dados.get("rating")
+        if avaliacao == "": avaliacao = None
+        if avaliacao is not None and (isinstance(avaliacao, bool) or not isinstance(avaliacao, int) or not 1 <= avaliacao <= 5):
+            raise ErroDaAplicacao("A avaliação deve ser de 1 a 5 estrelas ou ficar sem avaliação.")
+        situacao = dados.get("status", "unrated")
+        if situacao not in ("recommended", "unrated", "not_recommended"):
+            raise ErroDaAplicacao("Situação do prestador inválida.")
+        agora, ator = agora_utc(), g.actor["name"]
+        id_prestador = obter_banco().execute("INSERT INTO providers(name,contact,service_type,usual_price,rating,status,notes,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (nome, contato, servico, preco, avaliacao, situacao, observacoes, ator, ator, agora, agora)).lastrowid
+        registrar_auditoria("provider_created", id_prestador, {"name": nome, "status": situacao})
+        return {"id": id_prestador, "message": "Prestador cadastrado."}, 201
+
+    @aplicacao.patch("/api/providers/<int:provider_id>")
+    @proteger_mutacao("write")
+    def atualizar_prestador_api(provider_id):
+        atual = obter_banco().execute("SELECT * FROM providers WHERE id=?", (provider_id,)).fetchone()
+        if not atual: raise ErroDaAplicacao("Prestador não encontrado.", 404)
+        dados = ler_corpo_json()
+        nome = domain.ler_texto(dados, "name", 120, True) if "name" in dados else atual["name"]
+        servico = domain.ler_texto(dados, "service_type", 160, True) if "service_type" in dados else atual["service_type"]
+        contato = domain.ler_texto(dados, "contact", 240, False) if "contact" in dados else atual["contact"]
+        preco = domain.ler_texto(dados, "usual_price", 160, False) if "usual_price" in dados else atual["usual_price"]
+        notas = domain.ler_texto(dados, "notes", 2000, False) if "notes" in dados else atual["notes"]
+        avaliacao = dados.get("rating", atual["rating"])
+        if avaliacao == "": avaliacao = None
+        if avaliacao is not None and (isinstance(avaliacao, bool) or not isinstance(avaliacao, int) or not 1 <= avaliacao <= 5): raise ErroDaAplicacao("A avaliação deve ser de 1 a 5 estrelas ou ficar sem avaliação.")
+        situacao = dados.get("status", atual["status"])
+        if situacao not in ("recommended", "unrated", "not_recommended"): raise ErroDaAplicacao("Situação do prestador inválida.")
+        obter_banco().execute("UPDATE providers SET name=?,contact=?,service_type=?,usual_price=?,rating=?,status=?,notes=?,updated_by=?,updated_at=? WHERE id=?", (nome, contato, servico, preco, avaliacao, situacao, notas, g.actor["name"], agora_utc(), provider_id))
+        registrar_auditoria("provider_changed", provider_id, {"name": nome, "status": situacao})
+        return {"message": "Cadastro do prestador atualizado."}
+
     @aplicacao.post("/api/locations")
     @proteger_mutacao("write")
     def criar_localizacao_api():

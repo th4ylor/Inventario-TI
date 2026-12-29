@@ -290,7 +290,7 @@ function sincronizar_menu() {
   window.LiquidGlassEngine?.initLiquidGlass(consultar_elemento('.mobile-nav'));
  }
 }
-const titulos_das_telas = {dashboard:'Visão geral', inventory:'Catálogo', movements:'Movimentações', alerts:'Reposição', locations:'Localizações', settings:'Configurações', users:'Usuários e acessos'};
+const titulos_das_telas = {dashboard:'Visão geral', inventory:'Catálogo', movements:'Movimentações', alerts:'Reposição', locations:'Localizações', providers:'Prestadores', settings:'Configurações', users:'Usuários e acessos'};
 let temporizador_da_busca;
 async function navegar_para(tela, modoDeMovimentacao = 'history') {
  clearTimeout(temporizador_da_busca);
@@ -311,6 +311,7 @@ function acoes_da_pagina(tela) {
    ${criar_botao('Localizar por código','lookup','scan')}`;
  if (tela === 'inventory') acoes += criar_botao('Ler código','lookup','scan') + (tem_permissao('write') ? criar_botao('Cadastrar item','new-item','plus',true) : '');
  if (tela === 'locations' && tem_permissao('write')) acoes += criar_botao('Nova localização','new-location','plus',true);
+ if (tela === 'providers' && tem_permissao('write')) acoes += criar_botao('Cadastrar prestador','new-provider','plus',true);
  if (tela === 'users' && tem_permissao('admin')) acoes += criar_botao('Novo usuário','new-user','plus',true);
  if (estado.usuario?.source !== 'erp') acoes += `<button class="logout-button" type="button" data-action="logout" aria-label="Sair" title="Sair">${criar_icone_svg('logout')}</button>`;
  return acoes;
@@ -361,6 +362,39 @@ function montar_esqueleto_da_visao_geral() {
   <section class="panel recent-panel skeleton-recent" aria-hidden="true"><div class="recent-header"><h2><span class="recent-heading-icon">${criar_icone_svg('clock')}</span>Movimentações recentes</h2></div>${[0,1,2,3].map(()=>`<div class="skeleton-activity"><span class="skeleton-block skeleton-tile"></span><span class="skeleton-line skeleton-activity-copy"></span><span class="skeleton-line skeleton-activity-time"></span></div>`).join('')}</section>
  </div>`;
 }
+function nome_da_situacao_do_prestador(situacao) {
+ return situacao === 'not_recommended' ? 'Não recomendado' : situacao === 'recommended' ? 'Recomendado' : 'Sem avaliação suficiente';
+}
+function montar_tela_de_prestadores(prestadores) {
+ const recomendados = prestadores.filter(p => p.status === 'recommended').length;
+ const naoRecomendados = prestadores.filter(p => p.status === 'not_recommended').length;
+ const cards = prestadores.length ? prestadores.map(p => `<article class="provider-card ${p.status==='not_recommended'?'provider-not-recommended':''}">
+  <div class="provider-card-head"><div><h2>${escapar_html(p.name)}</h2><p class="provider-service">${escapar_html(p.service_type)}</p></div><span class="badge ${p.status==='not_recommended'?'red':p.status==='recommended'?'':'gray'}">${nome_da_situacao_do_prestador(p.status)}</span></div>
+  <div class="provider-meta">${p.contact?`<p><strong>Contato</strong> ${escapar_html(p.contact)}</p>`:''}${p.usual_price?`<p><strong>Preço usual</strong> ${escapar_html(p.usual_price)}</p>`:''}<p><strong>Avaliação</strong> ${p.rating?`${'★'.repeat(p.rating)}${'☆'.repeat(5-p.rating)} (${p.rating}/5)`:'Ainda não avaliado'}</p></div>
+  ${p.notes?`<div class="provider-notes"><strong>Observações internas</strong><p>${escapar_html(p.notes)}</p></div>`:''}
+  <footer><small>Atualizado em ${escapar_html(formatar_data_hora(p.updated_at))} por ${escapar_html(p.updated_by)}</small>${tem_permissao('write')?`<button class="text-button" data-action="edit-provider" data-id="${p.id}">Editar cadastro</button>`:''}</footer>
+ </article>`).join('') : montar_estado_vazio('Nenhum prestador cadastrado', 'Cadastre manualmente os profissionais conhecidos pela equipe.');
+ return `<section class="provider-directory"><div class="provider-summary"><article><small>Total de prestadores</small><strong>${prestadores.length}</strong><span class="provider-summary-mark">◉</span></article><article class="recommended"><small>Recomendados</small><strong>${recomendados}</strong><span class="provider-summary-mark">✓</span></article><article class="not-recommended"><small>Não recomendados</small><strong>${naoRecomendados}</strong><span class="provider-summary-mark">!</span></article></div><div class="provider-tools"><label class="provider-search">Buscar prestador<input id="provider-search" type="search" placeholder="Nome, serviço ou contato" autocomplete="off"></label><label>Recomendação<select id="provider-status-filter"><option value="">Todas as situações</option><option value="recommended">Recomendado</option><option value="unrated">Sem avaliação suficiente</option><option value="not_recommended">Não recomendado</option></select></label><p class="small muted">Cadastro interno da equipe · Dados mantidos manualmente</p><span class="provider-results-count">${prestadores.length} ${prestadores.length===1?'prestador':'prestadores'}</span></div><div id="provider-list" class="provider-grid">${cards}</div></section>`;
+}
+async function atualizar_lista_de_prestadores() {
+ const consulta = consultar_elemento('#provider-search').value;
+ const situacao = consultar_elemento('#provider-status-filter').value;
+ const parametros = new URLSearchParams(); if (consulta) parametros.set('q', consulta); if (situacao) parametros.set('status', situacao);
+ const dados = await chamar_api('/providers' + (parametros.size ? '?' + parametros : ''));
+ consultar_elemento('#provider-list').innerHTML = montar_tela_de_prestadores(dados.providers).match(/<div id="provider-list" class="provider-grid">([\s\S]*)<\/div><\/section>$/)?.[1] || '';
+}
+function abrir_formulario_de_prestador(prestador = null) {
+ const p = prestador || {};
+ abrir_modal(prestador ? 'Editar prestador' : 'Cadastrar prestador', `<form id="provider-form" data-id="${p.id||''}"><div class="form-grid">
+  <label>Nome ou empresa<input name="name" required maxlength="120" value="${escapar_html(p.name||'')}"></label>
+  <label>Tipo de serviço<input name="service_type" required maxlength="160" value="${escapar_html(p.service_type||'')}" placeholder="Ex.: Elétrica, ar-condicionado"></label>
+  <label class="full-width">Contato<input name="contact" maxlength="240" value="${escapar_html(p.contact||'')}" placeholder="Telefone, WhatsApp ou e-mail"></label>
+  <label>Preço normalmente cobrado<input name="usual_price" maxlength="160" value="${escapar_html(p.usual_price||'')}" placeholder="Ex.: R$ 180 por visita"></label>
+  <label>Avaliação<select name="rating"><option value="">Sem avaliação</option>${[5,4,3,2,1].map(n=>`<option value="${n}" ${p.rating===n?'selected':''}>${n} de 5</option>`).join('')}</select></label>
+  <label class="full-width">Recomendação<select name="status">${[['recommended','Recomendado'],['unrated','Sem avaliação suficiente'],['not_recommended','Não recomendado']].map(([v,l])=>`<option value="${v}" ${(p.status||'unrated')===v?'selected':''}>${l}</option>`).join('')}</select></label>
+  <label class="full-width">Observações internas<textarea name="notes" maxlength="2000" rows="4" placeholder="Registre fatos relevantes de atendimentos anteriores.">${escapar_html(p.notes||'')}</textarea></label>
+  </div><p class="error" role="alert"></p><div class="form-actions"><button class="button close-modal" type="button">Cancelar</button><button class="button primary" type="submit">Salvar prestador</button></div></form>`, true);
+}
 async function renderizar_tela() {
  const versaoDaRenderizacao = ++estado.versao, telaAtual = estado.tela;
  consultar_elemento('#page-title').innerHTML = telaAtual==='dashboard'?'Visão <span class="title-gradient">geral</span>':titulos_das_telas[telaAtual];
@@ -394,6 +428,7 @@ async function renderizar_tela() {
  }
  if (telaAtual === 'alerts') conteudoHtml = montar_tela_de_reposicao();
  if (telaAtual === 'locations') conteudoHtml = montar_tela_de_localizacoes();
+ if (telaAtual === 'providers') conteudoHtml = montar_tela_de_prestadores((await chamar_api('/providers')).providers);
  if (telaAtual === 'settings') {
   const categorias = tem_permissao('admin') ? (await chamar_api('/categories')).categories : [];
   conteudoHtml = montar_tela_de_configuracoes(categorias);
@@ -403,6 +438,11 @@ async function renderizar_tela() {
  areaDeConteudo.innerHTML = conteudoHtml;
  if(telaAtual==='inventory')aplicar_enquadramentos_do_catalogo(areaDeConteudo);
  window.LiquidGlassEngine?.initLiquidGlass(areaDeConteudo);
+ if (telaAtual === 'providers') {
+  const campo = consultar_elemento('#provider-search'); let timer;
+  campo.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(tratar_falha_assincrona(atualizar_lista_de_prestadores), 180); });
+  consultar_elemento('#provider-status-filter').addEventListener('change', tratar_falha_assincrona(atualizar_lista_de_prestadores));
+ }
  if (telaAtual === 'inventory') {
   consultar_elemento('#inventory-search').addEventListener('input', evento => {
    estado.busca = evento.target.value; estado.pagina = 1;
@@ -1334,6 +1374,13 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
    case 'restock': await abrir_formulario_de_movimentacao(idDoRegistro, null, 'in'); break;
    case 'all-items': await navegar_para('inventory'); break;
    case 'new-location': await abrir_formulario_de_localizacao(); break;
+   case 'new-provider': abrir_formulario_de_prestador(); break;
+   case 'edit-provider': {
+    const prestadores = (await chamar_api('/providers')).providers;
+    const prestador = prestadores.find(p => p.id === idDoRegistro);
+    if (prestador) abrir_formulario_de_prestador(prestador);
+    break;
+   }
    case 'new-user': abrir_formulario_de_usuario(); break;
    case 'filters': {
     const painelDeFiltros = consultar_elemento('#catalog-filters');
@@ -1390,6 +1437,16 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
 }));
 
 document.addEventListener('submit', tratar_falha_assincrona(async evento => {
+ const formPrestador = evento.target.closest('#provider-form');
+ if (formPrestador) {
+  evento.preventDefault();
+  const valores = new FormData(formPrestador);
+  const dados = {name: valores.get('name'), service_type: valores.get('service_type'), contact: valores.get('contact'), usual_price: valores.get('usual_price'), rating: valores.get('rating') ? Number(valores.get('rating')) : null, status: valores.get('status'), notes: valores.get('notes')};
+  const id = formPrestador.dataset.id;
+  const resultado = await chamar_api('/providers' + (id ? '/' + id : ''), {method: id ? 'PATCH' : 'POST', data: dados});
+  fechar_modal(); mostrar_aviso(resultado.message); await renderizar_tela();
+  return;
+ }
  const form = evento.target.closest('#category-form');
  if (!form) return;
  evento.preventDefault();
