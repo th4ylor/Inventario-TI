@@ -171,12 +171,9 @@ button:disabled { opacity: .55; cursor: default; }
   .nav-dock:hover::after, .nav-dock:focus-within::after { opacity: 1; }
   .nav-dock:has(.nav-item:hover) { box-shadow: inset 0 1px 0 rgba(255,255,255,.46), 0 23px 48px rgba(2,16,36,.4), 0 0 28px rgba(125,166,226,.16); }
   .nav-dock .nav-item:hover { z-index: 1; color: #fff; background: radial-gradient(ellipse at 50% 55%, rgba(147,183,239,.22), rgba(107,146,205,.11) 55%, rgba(255,255,255,.035) 100%); border-color: rgba(212,228,255,.22); box-shadow: 0 0 18px rgba(112,155,220,.12), inset 0 1px 0 rgba(255,255,255,.14); }
-  .nav-dock .nav-item:hover .icon { transform: scale(1.34); filter: drop-shadow(0 5px 8px rgba(0,0,0,.30)); }
   .nav-dock .nav-item:hover .nav-label { max-width: 0; opacity: 0; margin-left: 0; }
   .nav-dock .nav-item:hover::before, .nav-dock .nav-item:focus-visible::before { content: attr(aria-label); position: absolute; left: 50%; bottom: calc(100% + 9px); z-index: 3; transform: translateX(-50%); padding: 5px 10px; border: 1px solid rgba(224,235,255,.26); border-radius: 7px; background: linear-gradient(155deg, rgba(43,58,81,.96), rgba(19,31,50,.98)); color: #f8faff; box-shadow: 0 7px 18px rgba(4,13,26,.28), inset 0 1px rgba(255,255,255,.18); font-size: .7rem; font-weight: 550; line-height: 1.25; white-space: nowrap; pointer-events: none; animation: dock-tooltip-in .16s var(--ease-spring) both; }
   .nav-dock .nav-item:hover::after, .nav-dock .nav-item.active::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; transform: translateX(-50%); background: var(--accent); box-shadow: 0 0 7px rgba(255,197,115,.55); }
-  .nav-dock .nav-item:has(+ .nav-item:hover) .icon, .nav-dock .nav-item:hover + .nav-item .icon { transform: scale(1.1); }
-  .nav-dock .secondary-nav .nav-item:has(+ .nav-item:hover) .icon, .nav-dock nav:has(.nav-item:hover) + nav .nav-item:first-child .icon { transform: scale(1.1); }
 }
 .nav-dock .nav-item.active { padding-inline: 13px; border-color: transparent; background: transparent; box-shadow: none; }
 .nav-dock .nav-item.active .nav-label { max-width: 0; opacity: 0; margin-left: 0; }

@@ -292,6 +292,52 @@ function sincronizar_menu() {
   window.LiquidGlassEngine?.initLiquidGlass(consultar_elemento('.mobile-nav'));
  }
 }
+function configurar_magnificacao_do_dock() {
+ const dock = consultar_elemento('.nav-dock');
+ if (!dock) return;
+ const movimentoReduzido = matchMedia('(prefers-reduced-motion: reduce)');
+ let cursorX = null, framePendente = false, mouseNoDock = false;
+ const botoes = () => consultar_elementos('.nav-item', dock).filter(botao => !botao.hidden && botao.getClientRects().length);
+ const atualizar = x => {
+  if (movimentoReduzido.matches) return;
+  botoes().forEach(botao => {
+   const icone = consultar_elemento('.icon', botao);
+   if (!icone) return;
+   const caixa = icone.getBoundingClientRect();
+   const distancia = Math.abs(x - (caixa.left + caixa.width / 2));
+   const alcance = 152;
+   const proximidade = Math.max(0, 1 - distancia / alcance);
+   const curva = proximidade * proximidade * (3 - 2 * proximidade);
+   const escala = 1 + .48 * curva;
+   const elevacao = 8 * curva;
+   icone.style.transform = `translateY(${-elevacao.toFixed(2)}px) scale(${escala.toFixed(3)})`;
+   icone.style.filter = `drop-shadow(0 ${2 + 4 * curva}px ${4 + 5 * curva}px rgba(0,0,0,${(.12 + .2 * curva).toFixed(2)}))`;
+  });
+ };
+ const restaurar = () => {
+  cursorX = null;
+  botoes().forEach(botao => {
+   const icone = consultar_elemento('.icon', botao);
+   if (icone) { icone.style.removeProperty('transform'); icone.style.removeProperty('filter'); }
+  });
+ };
+ dock.addEventListener('pointerenter', evento => { if (evento.pointerType === 'mouse' || evento.pointerType === 'pen') mouseNoDock = true; });
+ dock.addEventListener('pointermove', evento => {
+  if (evento.pointerType !== 'mouse' && evento.pointerType !== 'pen') return;
+  mouseNoDock = true; cursorX = evento.clientX;
+  if (framePendente) return;
+  framePendente = true;
+  requestAnimationFrame(() => { framePendente = false; if (cursorX !== null) atualizar(cursorX); });
+ });
+ dock.addEventListener('pointerleave', () => { mouseNoDock = false; if (!dock.contains(document.activeElement)) restaurar(); });
+ dock.addEventListener('focusin', evento => {
+  if (mouseNoDock || !evento.target.closest('.nav-item')) return;
+  const icone = consultar_elemento('.icon', evento.target.closest('.nav-item'));
+  if (icone) atualizar(icone.getBoundingClientRect().left + icone.getBoundingClientRect().width / 2);
+ });
+ dock.addEventListener('focusout', () => requestAnimationFrame(() => { if (!mouseNoDock && !dock.contains(document.activeElement)) restaurar(); }));
+ movimentoReduzido.addEventListener('change', () => { if (movimentoReduzido.matches) restaurar(); });
+}
 const titulos_das_telas = {dashboard:'Visão geral', inventory:'Catálogo', movements:'Movimentações', alerts:'Reposição', locations:'Localizações', providers:'Prestadores', settings:'Configurações', users:'Usuários e acessos'};
 let temporizador_da_busca;
 async function navegar_para(tela, modoDeMovimentacao = 'history') {
@@ -1496,6 +1542,7 @@ document.addEventListener('keydown',evento=>{if(evento.key==='Escape'&&consultar
 consultar_elemento('#modal').addEventListener('close',parar_camera);
 consultar_elemento('#modal').addEventListener('click',evento=>{if(evento.target===consultar_elemento('#modal')){const retangulo=evento.target.getBoundingClientRect();if(evento.clientX<retangulo.left||evento.clientX>retangulo.right||evento.clientY<retangulo.top||evento.clientY>retangulo.bottom)fechar_modal();}});
 inserir_icones();
+configurar_magnificacao_do_dock();
 sincronizar_menu();
 iniciar_interface().catch(erro=>{ consultar_elemento('#boot').hidden=false;consultar_elemento('#boot').textContent='Não foi possível abrir o inventário: '+erro.message; });
 setInterval(tratar_falha_assincrona(async()=>{if(estado.usuario&&!document.hidden){const dadosMudaram=await atualizar_dados({incluirLocalizacoes:false});if(dadosMudaram&&['dashboard','alerts'].includes(estado.tela)&&!consultar_elemento('#modal').open)await renderizar_tela();}}),60000);
