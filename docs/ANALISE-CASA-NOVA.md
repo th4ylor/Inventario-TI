@@ -49,8 +49,8 @@ O uso de Snipe-IT, sugerido na fase de arquitetura inicial, foi substituído nes
 ## O que já está implementado localmente
 
 - Catálogo, variantes, equipamentos com patrimônio/série e materiais por quantidade.
-- Endereços hierárquicos; locais indisponíveis excluídos do saldo para uso.
-- Entrada, retirada, empréstimo, devolução, transferência, manutenção e baixa de equipamentos, além de ajustes administrativos de quantidade.
+- Saldo unificado do catálogo, sem divisão por sala ou armário.
+- Entrada, retirada, empréstimo, devolução, manutenção e baixa de equipamentos, além de ajustes administrativos de quantidade.
 - Histórico preservado, operações transacionais, identificadores contra repetição e prevenção de saldo negativo.
 - Fotos privadas, reprocessadas sem metadados; identificação opcional por API de visão, sem baixar estoque ou cadastrar automaticamente.
 - Alertas no painel, ciência do responsável, encerramento por reposição e fila de e-mail.

@@ -9,7 +9,7 @@ Cadastrar o objeto `INVENTARIO_TI` e estas ações na API de permissões existen
 | Ação ERP | Escopo no inventário | Uso |
 | --- | --- | --- |
 | `EXIBIR` | `read` | Abrir módulo, consultar itens, fotos, etiquetas e exportar catálogo |
-| `ALTERAR` | `write` | Cadastrar/editar itens, localizações, fotos e solicitar identificação por IA |
+| `ALTERAR` | `write` | Cadastrar/editar itens, fotos e solicitar identificação por IA |
 | `MOVIMENTAR` | `move` | Entradas, retiradas, empréstimos, devoluções e ciência de alertas |
 | `ADMINISTRAR` | `admin` | Ajustes de contagem; exige também `MOVIMENTAR` para executar o ajuste |
 

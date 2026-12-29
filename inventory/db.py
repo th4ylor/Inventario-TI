@@ -123,7 +123,7 @@ def conectar_banco(caminho):
 
 
 def inicializar_banco(caminho):
-    """Cria tabelas e índices e garante a localização inicial do inventário."""
+    """Cria tabelas e índices sem alterar os registros existentes."""
     with closing(conectar_banco(caminho)) as conexao:
         versao = conexao.execute("PRAGMA user_version").fetchone()[0]
         if versao not in (0, 1, 2, 3, 4):
@@ -171,11 +171,6 @@ def inicializar_banco(caminho):
                 "Computadores", "Monitores", "Periféricos", "Rede", "Armazenamento",
                 "Energia", "Impressão", "Telefonia e comunicação", "Cabos e adaptadores", "Outros"
             )],
-        )
-        conexao.execute(
-            "INSERT INTO locations(name,parent_id,usable,created_at) "
-            "SELECT 'Sala de TI',NULL,1,? WHERE NOT EXISTS (SELECT 1 FROM locations)",
-            (agora_utc(),),
         )
 
 

@@ -15,7 +15,6 @@ Cobertura dos cenários:
 - Empréstimo, devolução parcial e impedimento de devolver além do pendente.
 - Lista de entregas em aberto para materiais e patrimônios. A quantidade pendente e a unidade correspondem ao estoque, e a devolução completa retira a entrega da lista.
 - Falha de retirada sem deixar empréstimo órfão.
-- Transferência, hierarquia e exclusão de locais indisponíveis do saldo utilizável.
 - Estado de equipamentos, impedimento de dupla atribuição e baixa definitiva.
 - Impedimento de empréstimo de materiais/equipamentos em quarentena e de alterar unidade com histórico.
 - Série duplicada sem criar cadastro ou unidades parciais.

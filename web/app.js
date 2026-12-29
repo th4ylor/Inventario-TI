@@ -6,14 +6,12 @@ const consultar_elementos = (seletor, raiz = document) => [...raiz.querySelector
 const escapar_html = valor => String(valor ?? '').replace(/[&<>"']/g, caractere => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[caractere]));
 const icones_svg = {
  arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
- bolt:'<path d="m13 2-3 8h7l-6 12 1-9H5l8-11Z"/>',
  chevron:'<path d="m6 9 6 6 6-6"/>',
  filter:'<path d="M3 7h8m5 0h5M3 17h3m5 0h10"/><circle cx="13.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
  dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  box:'<path d="m12 3 9 5v9l-9 5-9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v9M7.5 5.5l9 5v4"/>',
  activity:'<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>',
  bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
- location:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
  settings:'<path d="m10 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 2 2 3-1 1-3 3-1 1-3-2-2 1-3-3-2-2 1-2-2Z"/><circle cx="12" cy="11" r="3"/>',
  users:'<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6m4 11v-3a6 6 0 0 0-4-5"/>',
  briefcase:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18m-11 0v2h4v-2"/>',
@@ -35,7 +33,7 @@ const icones_svg = {
 const criar_icone_svg = nome => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icones_svg[nome] || icones_svg.box}</svg>`;
 const inserir_icones = (raiz = document) => consultar_elementos('[data-icon]', raiz).forEach(no => { no.innerHTML = criar_icone_svg(no.dataset.icon); });
 // As chaves destes mapas seguem valores fixos do servidor e da API.
-const nomes_das_movimentacoes = {in:'Entrada',out:'Retirada',loan:'Empréstimo',return:'Devolução',transfer:'Transferência',maintenance:'Em manutenção',restore:'Volta da manutenção',retire:'Baixa definitiva',adjust_in:'Ajuste de entrada',adjust_out:'Ajuste de saída'};
+const nomes_das_movimentacoes = {in:'Entrada',out:'Retirada',loan:'Empréstimo',return:'Devolução',maintenance:'Em manutenção',restore:'Volta da manutenção',retire:'Baixa definitiva',adjust_in:'Ajuste de entrada',adjust_out:'Ajuste de saída',transfer:'Transferência anterior'};
 const nomes_dos_estados = {available:'Disponível',in_use:'Em uso',maintenance:'Manutenção',retired:'Baixado'};
 const nomes_dos_perfis = {admin:'Administrador',operator:'Operador de TI',viewer:'Consulta'};
 const caminho_base_da_api = consultar_elemento('meta[name="inventory-api"]').content;
@@ -46,20 +44,16 @@ const estado = {
  recursos: {},
  resumo: {},
  alertas: [],
- localizacoes: [],
- localizacoesCarregadas: false,
  busca: '',
  categoria: '',
  somenteEstoqueBaixo: false,
  pagina: 1,
  versao: 0,
- modoFoco: false,
  abaPrestadores: 'recommended',
  carregandoVisaoGeral: true,
  tokenCsrf: consultar_elemento('meta[name="inventory-csrf"]').content
 };
 let fluxo_da_camera = null, temporizador_da_camera = null;
-let solicitacao_de_localizacoes = null;
 const montar_url_da_api = caminho => usa_integracao ? caminho_base_da_api + encodeURIComponent('/api' + caminho) : caminho_base_da_api + caminho;
 const gerar_chave = () => crypto.randomUUID();
 const tem_permissao = escopo => estado.usuario?.scopes.includes(escopo);
@@ -96,26 +90,6 @@ async function chamar_api(caminho, opcoes = {}) {
  return dados;
 }
 
-function carregar_localizacoes() {
- if (!solicitacao_de_localizacoes) {
-  solicitacao_de_localizacoes = chamar_api('/locations')
-   .then(dados => {
-    estado.localizacoes = dados.locations;
-    estado.localizacoesCarregadas = true;
-    return dados.locations;
-   })
-   .catch(erro => {
-    solicitacao_de_localizacoes = null;
-    throw erro;
-   });
- }
- return solicitacao_de_localizacoes;
-}
-
-async function garantir_localizacoes() {
- if (!estado.localizacoesCarregadas) await carregar_localizacoes();
-}
-
 function mostrar_aviso(mensagem, ehErro = false) {
  const elemento = document.createElement('div');
  elemento.className = 'toast' + (ehErro ? ' error' : '');
@@ -139,15 +113,6 @@ function criar_botao(rotulo, acao, nomeIcone = '', principal = false, atributosE
 function montar_selo_estoque(item) { return item.available === 0 ? '<span class="badge red">Sem estoque</span>' : item.low ? '<span class="badge warn">Repor estoque</span>' : '<span class="badge">Em dia</span>'; }
 
 function montar_estado_vazio(titulo, mensagem, acao = '') { return `<div class="empty"><div class="empty-icon">${criar_icone_svg('box')}</div><h3>${escapar_html(titulo)}</h3><p>${escapar_html(mensagem)}</p>${acao}</div>`; }
-function opcoes_de_localizacao(localizacaoSelecionada = '', locais = estado.localizacoes, priorizarLocaisDisponiveis = false) {
- const localizacaoEscolhida = locais.find(local => local.id === Number(localizacaoSelecionada))
-  || (priorizarLocaisDisponiveis ? locais.find(local => local.usable) : null)
-  || locais[0];
- const textoInicial = locais.length ? 'Selecione uma localização' : 'Nenhuma localização disponível';
- return `<option value="">${textoInicial}</option>` + locais.map(local =>
-  `<option value="${local.id}" ${local.id === localizacaoEscolhida?.id ? 'selected' : ''}>${escapar_html(local.path)}${local.usable ? '' : ' (indisponível)'}</option>`
- ).join('');
-}
 function abrir_modal(titulo, conteudo, larga = false) {
  parar_camera();
  const janela = consultar_elemento('#modal');
@@ -226,16 +191,14 @@ async function iniciar_interface() {
   throw erro;
  }
  consultar_elemento('#boot').hidden = true; consultar_elemento('#auth').hidden = true; consultar_elemento('#workspace').hidden = false;
- consultar_elemento('#user-name').textContent = estado.usuario.name.split(/\s+/)[0];
- consultar_elemento('#users-nav').hidden = !tem_permissao('admin') || estado.usuario.source === 'erp';
+ const ocultarUsuarios = !tem_permissao('admin') || estado.usuario.source === 'erp';
+ consultar_elemento('#users-nav').hidden = ocultarUsuarios;
+ consultar_elemento('#speed-dial-users').hidden = ocultarUsuarios;
  if (usa_integracao) { consultar_elementos('.brand').forEach(link => { link.href = '/'; }); }
  await renderizar_tela();
- const carregamentoDeLocalizacoes = carregar_localizacoes().then(() => null, erro => erro);
- await atualizar_dados({incluirLocalizacoes: false});
+ await atualizar_dados();
  estado.carregandoVisaoGeral = false;
  if (estado.tela === 'dashboard') await renderizar_tela();
- const erroDeLocalizacoes = await carregamentoDeLocalizacoes;
- if (erroDeLocalizacoes) throw erroDeLocalizacoes;
  const parametros = new URLSearchParams(location.search);
  if (/^[1-9]\d*$/.test(parametros.get('item') || '')) {
   await abrir_detalhe_do_item(
@@ -244,10 +207,8 @@ async function iniciar_interface() {
   );
  }
 }
-async function atualizar_dados({incluirLocalizacoes = true} = {}) {
- const requisicoes = [chamar_api('/summary'), chamar_api('/alerts')];
- if (incluirLocalizacoes) requisicoes.push(chamar_api('/locations'));
- const [resumoRecebido, alertasRecebidos, localizacoesRecebidas] = await Promise.all(requisicoes);
+async function atualizar_dados() {
+ const [resumoRecebido, alertasRecebidos] = await Promise.all([chamar_api('/summary'), chamar_api('/alerts')]);
  const dadosVisiveisDoResumo = dados => [
   dados.catalog_count,
   dados.available_items,
@@ -263,10 +224,6 @@ async function atualizar_dados({incluirLocalizacoes = true} = {}) {
 
  estado.resumo = resumoRecebido;
  estado.alertas = alertasRecebidos.alerts;
- if (localizacoesRecebidas) {
-  estado.localizacoes = localizacoesRecebidas.locations;
-  estado.localizacoesCarregadas = true;
- }
 
  consultar_elemento('#nav-alert-count').textContent = estado.alertas.length;
  consultar_elemento('#nav-alert-count').hidden = !estado.alertas.length;
@@ -274,23 +231,58 @@ async function atualizar_dados({incluirLocalizacoes = true} = {}) {
  return resumoMudou || alertasMudaram;
 }
 
-function sincronizar_menu() {
- const barraLateral = consultar_elemento('.sidebar');
- const botaoDoMenu = consultar_elemento('#menu-toggle');
- const telaPequena = matchMedia('(max-width:900px)').matches;
- if (!telaPequena) barraLateral.classList.remove('open');
- const menuAberto = barraLateral.classList.contains('open');
- barraLateral.inert = telaPequena && !menuAberto;
- consultar_elemento('#main').inert = telaPequena && menuAberto;
- consultar_elemento('.mobile-nav').inert = telaPequena && menuAberto;
- consultar_elemento('#menu-shade').hidden = !telaPequena || !menuAberto;
- botaoDoMenu.setAttribute('aria-expanded', String(menuAberto));
- botaoDoMenu.setAttribute('aria-label', menuAberto ? 'Fechar menu' : 'Abrir menu');
- if (!telaPequena || menuAberto) {
-  delete barraLateral.dataset.lgLastSize;
-  window.LiquidGlassEngine?.initLiquidGlass(barraLateral);
-  window.LiquidGlassEngine?.initLiquidGlass(consultar_elemento('.mobile-nav'));
+function fechar_menu_fluvial(devolverFoco = false) {
+ const painel = consultar_elemento('#speed-dial-menu');
+ const botao = consultar_elemento('#menu-toggle');
+ painel.classList.remove('is-open');
+ painel.setAttribute('aria-hidden', 'true');
+ painel.inert = true;
+ botao.setAttribute('aria-expanded', 'false');
+ botao.setAttribute('aria-label', 'Abrir menu de navegação');
+ if (devolverFoco) botao.focus();
+}
+function alinhar_menu_fluvial() {
+ const painel = consultar_elemento('#speed-dial-menu');
+ const iconeDoGatilho = consultar_elemento('#menu-toggle .icon');
+ const iconeDasOpcoes = consultar_elemento('.speed-dial-item:not([hidden]) .icon', painel);
+ if (!painel || !iconeDoGatilho || !iconeDasOpcoes) return;
+ const caixaDoGatilho = iconeDoGatilho.getBoundingClientRect();
+ const caixaDaOpcao = iconeDasOpcoes.getBoundingClientRect();
+ const centroDoGatilho = caixaDoGatilho.left + caixaDoGatilho.width / 2;
+ const centroDaOpcao = caixaDaOpcao.left + caixaDaOpcao.width / 2;
+ const deslocamento = centroDoGatilho - centroDaOpcao;
+ if (Math.abs(deslocamento) > .25) {
+  const posicaoAtual = Number.parseFloat(getComputedStyle(painel).left) || 0;
+  painel.style.left = `${posicaoAtual + deslocamento}px`;
  }
+ painel.style.right = 'auto';
+ const caixaDoPainel = painel.getBoundingClientRect();
+ painel.style.setProperty('--speed-dial-origin-x', `${centroDoGatilho - caixaDoPainel.left}px`);
+}
+function alternar_menu_fluvial() {
+ const painel = consultar_elemento('#speed-dial-menu');
+ const botao = consultar_elemento('#menu-toggle');
+ if (painel.classList.contains('is-open')) {
+  fechar_menu_fluvial(true);
+  return;
+ }
+ painel.inert = false;
+ painel.setAttribute('aria-hidden', 'false');
+ botao.setAttribute('aria-expanded', 'true');
+ botao.setAttribute('aria-label', 'Fechar menu de navegação');
+ painel.classList.add('is-open');
+ void painel.offsetHeight;
+ alinhar_menu_fluvial();
+ requestAnimationFrame(() => {
+  if (!painel.classList.contains('is-open')) return;
+  alinhar_menu_fluvial();
+  requestAnimationFrame(() => { if (painel.classList.contains('is-open')) alinhar_menu_fluvial(); });
+ });
+ const itemAtual = consultar_elemento('.speed-dial-item[aria-current="page"]', painel);
+ const primeiroItem = consultar_elementos('.speed-dial-item:not([hidden])', painel)[0];
+ requestAnimationFrame(() => requestAnimationFrame(() => {
+  if (painel.classList.contains('is-open') && document.activeElement === botao) (itemAtual || primeiroItem)?.focus({preventScroll:true});
+ }));
 }
 function configurar_magnificacao_do_dock() {
  const dock = consultar_elemento('.nav-dock');
@@ -338,27 +330,24 @@ function configurar_magnificacao_do_dock() {
  dock.addEventListener('focusout', () => requestAnimationFrame(() => { if (!mouseNoDock && !dock.contains(document.activeElement)) restaurar(); }));
  movimentoReduzido.addEventListener('change', () => { if (movimentoReduzido.matches) restaurar(); });
 }
-const titulos_das_telas = {dashboard:'Visão geral', inventory:'Catálogo', movements:'Movimentações', alerts:'Reposição', locations:'Localizações', providers:'Prestadores', settings:'Configurações', users:'Usuários e acessos'};
+const titulos_das_telas = {dashboard:'Visão geral', inventory:'Catálogo', movements:'Movimentações', alerts:'Reposição', providers:'Prestadores', settings:'Configurações', users:'Usuários e acessos'};
 let temporizador_da_busca;
 async function navegar_para(tela, modoDeMovimentacao = 'history') {
  clearTimeout(temporizador_da_busca);
  estado.tela = tela;
  estado.telaMovimentacoes = modoDeMovimentacao;
  estado.pagina = 1; estado.busca = ''; estado.categoria = ''; estado.somenteEstoqueBaixo = false;
- consultar_elemento('.sidebar').classList.remove('open'); sincronizar_menu();
+ fechar_menu_fluvial();
  window.scrollTo({top:0, behavior:'instant'});
  consultar_elemento('#main').focus({preventScroll:true});
- if (tela === 'locations') await garantir_localizacoes();
  return renderizar_tela();
 }
 // Navegação e renderização das telas principais.
 function acoes_da_pagina(tela) {
  let acoes = '';
- if (tela === 'dashboard') acoes += `<button class="focus-toggle" id="focus-toggle" type="button" data-action="focus-mode" aria-pressed="${estado.modoFoco}">${criar_icone_svg('bolt')}<span>${estado.modoFoco?'Sair do foco':'Modo Foco'}</span><span class="focus-indicator" aria-hidden="true"></span></button>
-   <button class="notification-button" type="button" data-view="alerts" aria-label="Notificações${estado.alertas.length?`: ${estado.alertas.length} reposições pendentes`:''}">${criar_icone_svg('bell')}${estado.alertas.length?`<span class="notification-count">${estado.alertas.length}</span>`:''}</button>
+ if (tela === 'dashboard') acoes += `<button class="notification-button" type="button" data-view="alerts" aria-label="Notificações${estado.alertas.length?`: ${estado.alertas.length} reposições pendentes`:''}">${criar_icone_svg('bell')}${estado.alertas.length?`<span class="notification-count">${estado.alertas.length}</span>`:''}</button>
    ${criar_botao('Localizar por código','lookup','scan')}`;
  if (tela === 'inventory') acoes += criar_botao('Ler código','lookup','scan') + (tem_permissao('write') ? criar_botao('Cadastrar item','new-item','plus',true) : '');
- if (tela === 'locations' && tem_permissao('write')) acoes += criar_botao('Nova localização','new-location','plus',true);
  if (tela === 'providers' && tem_permissao('write')) acoes += criar_botao('Cadastrar prestador','new-provider','plus',true);
  if (tela === 'users' && tem_permissao('admin')) acoes += criar_botao('Novo usuário','new-user','plus',true);
  if (estado.usuario?.source !== 'erp') acoes += `<button class="logout-button" type="button" data-action="logout" aria-label="Sair" title="Sair">${criar_icone_svg('logout')}</button>`;
@@ -446,12 +435,9 @@ function abrir_formulario_de_prestador(prestador = null) {
 async function renderizar_tela() {
  const versaoDaRenderizacao = ++estado.versao, telaAtual = estado.tela;
  consultar_elemento('#page-title').innerHTML = telaAtual==='dashboard'?'Visão <span class="title-gradient">geral</span>':titulos_das_telas[telaAtual];
- consultar_elemento('#user-greeting').hidden = telaAtual!=='dashboard';
- consultar_elemento('#user-greeting').setAttribute('aria-label',`Olá, ${estado.usuario.name}`);
- consultar_elemento('#workspace').classList.toggle('focus-mode',estado.modoFoco);
  consultar_elemento('#workspace').classList.toggle('dashboard-mode',telaAtual==='dashboard');
  document.title = titulos_das_telas[telaAtual] + ' · Inventário de TI';
- consultar_elementos('.nav-item, .mobile-tab[data-view]').forEach(elementoDeNavegacao => {
+ consultar_elementos('.nav-item, .mobile-tab[data-view], .speed-dial-item').forEach(elementoDeNavegacao => {
   const estaAtiva = elementoDeNavegacao.dataset.view === telaAtual;
   elementoDeNavegacao.classList.toggle('active',estaAtiva);
   if(estaAtiva) elementoDeNavegacao.setAttribute('aria-current','page'); else elementoDeNavegacao.removeAttribute('aria-current');
@@ -475,7 +461,6 @@ async function renderizar_tela() {
    </div>${mostrarPendencias ? montar_tabela_de_devolucoes_pendentes(dadosRecebidos.deliveries) : montar_tabela_de_movimentacoes(dadosRecebidos.movements)}${!mostrarPendencias && dadosRecebidos.movements.length ? '<div class="table-footer">Até 300 registros recentes</div>' : ''}</section>`;
  }
  if (telaAtual === 'alerts') conteudoHtml = montar_tela_de_reposicao();
- if (telaAtual === 'locations') conteudoHtml = montar_tela_de_localizacoes();
  if (telaAtual === 'providers') conteudoHtml = montar_tela_de_prestadores((await chamar_api('/providers')).providers);
  if (telaAtual === 'settings') {
   const categorias = tem_permissao('admin') ? (await chamar_api('/categories')).categories : [];
@@ -561,11 +546,10 @@ function montar_tabela_de_devolucoes_pendentes(devolucoes) {
 }
 function montar_tabela_de_movimentacoes(movimentacoes) {
  if (!movimentacoes.length) return montar_estado_vazio('Nenhuma movimentação registrada','As entradas, retiradas e devoluções aparecerão aqui.');
- return `<div class="table-scroll"><table><thead><tr><th>Data / responsável</th><th>Item</th><th>Movimentação</th><th>Origem / destino</th><th>Motivo / chamado</th></tr></thead><tbody>${movimentacoes.map(movimentacao=>`<tr>
+ return `<div class="table-scroll"><table><thead><tr><th>Data / responsável</th><th>Item</th><th>Movimentação</th><th>Motivo / chamado</th></tr></thead><tbody>${movimentacoes.map(movimentacao=>`<tr>
  <td>${escapar_html(formatar_data_hora(movimentacao.created_at))}<small>${escapar_html(movimentacao.actor_name)}</small></td>
  <td><button class="text-button" data-action="detail" data-id="${movimentacao.item_id}" data-asset="${movimentacao.asset_id||''}">${escapar_html(movimentacao.item_name)}</button><small>${escapar_html(movimentacao.tag||movimentacao.sku)}</small></td>
  <td>${escapar_html(nomes_das_movimentacoes[movimentacao.kind]||movimentacao.kind)} · ${movimentacao.quantity} ${escapar_html(movimentacao.unit)}<small>${escapar_html(movimentacao.assignee)}</small></td>
- <td>${escapar_html(movimentacao.source_name||'—')} / ${escapar_html(movimentacao.destination_name||'—')}</td>
  <td class="reason-cell">${escapar_html(movimentacao.reason)}${movimentacao.ticket_id?`<small>${estado.enderecoDoChamado?`<a href="${escapar_html(estado.enderecoDoChamado+movimentacao.ticket_id)}" target="_blank" rel="noopener">Chamado #${movimentacao.ticket_id}</a>`:`Chamado #${movimentacao.ticket_id}`}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function montar_tela_de_reposicao() {
@@ -578,9 +562,6 @@ function montar_tela_de_reposicao() {
   <small>Desde ${escapar_html(formatar_data_hora(alerta.opened_at))}${alerta.acknowledged_at?' · Ciência registrada':''}</small>
   <div class="alert-actions">${tem_permissao('move')?criar_botao('Registrar entrada','restock','plus',true,`data-id="${alerta.item_id}"`):''}${tem_permissao('move')&&!alerta.acknowledged_at?criar_botao('Registrar ciência','ack','check',false,`data-id="${alerta.id}"`):''}</div>
  </article>`).join('')}</div>`;
-}
-function montar_tela_de_localizacoes() {
- return `<section class="panel">${estado.localizacoes.length?estado.localizacoes.map(loc=>`<div class="location-row"><span class="tile-icon">${criar_icone_svg('location')}</span><div><strong>${escapar_html(loc.name)}</strong>${loc.path!==loc.name?`<small>${escapar_html(loc.path)}</small>`:''}</div><span class="badge ${loc.usable?'':'gray'}">${loc.usable?'Disponível':'Indisponível'}</span></div>`).join(''):montar_estado_vazio('Nenhuma localização','Cadastre a sala, o armário ou a prateleira onde os itens ficam.')}</section>`;
 }
 function montar_linha_de_configuracao(icone, titulo, situacao, conteudo) {
  return `<details class="setting-row"><summary><span class="tile-icon">${criar_icone_svg(icone)}</span><strong>${titulo}</strong><span class="setting-status">${situacao}</span>${criar_icone_svg('chevron')}</summary><div class="setting-body">${conteudo}</div></details>`;
@@ -599,17 +580,13 @@ function montar_tela_de_usuarios(usuarios) {
  ${montar_linha_de_configuracao('shield','Permissões de cada perfil','','Consulta permite ler o inventário. Operadores cadastram e movimentam itens. Administradores também gerenciam acessos e corrigem contagens.')}</section>`;
 }
 function montar_saldos_do_item(detalhes, idDoPatrimonio) {
- const caminhosPorLocalizacao = new Map(estado.localizacoes.map(local=>[local.id,local.path]));
  const item = detalhes.item;
- if (item.mode === 'individual') return `<h3 class="section-title">Patrimônios</h3><div class="detail-table"><table><thead><tr><th>Patrimônio / série</th><th>Situação</th><th>Local / responsável</th><th>Ação</th></tr></thead><tbody>${detalhes.assets.map(patrimonio=>`<tr class="${patrimonio.id===idDoPatrimonio?'chosen':''}"><td><strong class="tag-code">${escapar_html(patrimonio.tag)}</strong><small>${escapar_html(patrimonio.serial||'Sem número de série')}</small><small>${escapar_html(patrimonio.condition)}</small></td><td><span class="badge ${patrimonio.state==='maintenance'?'warn':patrimonio.state==='retired'?'gray':''}">${escapar_html(nomes_dos_estados[patrimonio.state])}</span></td><td>${escapar_html(caminhosPorLocalizacao.get(patrimonio.location_id)||'—')}<small>${escapar_html(patrimonio.assignee)}</small>${patrimonio.due_date?`<small>Devolver até ${escapar_html(formatar_data(patrimonio.due_date))}</small>`:''}</td><td>${tem_permissao('move')&&patrimonio.state!=='retired'?criar_botao('Movimentar','move','',false,`data-id="${item.id}" data-asset="${patrimonio.id}"`):'—'}</td></tr>`).join('')||'<tr><td colspan="4">Nenhum patrimônio registrado.</td></tr>'}</tbody></table></div>`;
- const saldos = detalhes.balances.filter(linha=>linha.quantity>0);
- return `<h3 class="section-title">Saldo por localização</h3><div class="detail-table"><table><thead><tr><th>Localização</th><th>Quantidade</th><th>Condição do local</th></tr></thead><tbody>${saldos.map(saldo=>`<tr><td>${escapar_html(caminhosPorLocalizacao.get(saldo.location_id)||saldo.name)}</td><td>${saldo.quantity} ${escapar_html(item.unit)}</td><td>${saldo.usable?'Disponível':'Indisponível'}</td></tr>`).join('')||'<tr><td colspan="3">Sem saldo nas localizações.</td></tr>'}</tbody></table></div>
- ${detalhes.loans.length?`<h3 class="section-title">Empréstimos pendentes</h3><div class="detail-table"><table><thead><tr><th>Responsável</th><th>Pendente</th><th>Prazo</th></tr></thead><tbody>${detalhes.loans.map(emprestimo=>`<tr><td>${escapar_html(emprestimo.assignee)}</td><td>${emprestimo.quantity-emprestimo.returned} ${escapar_html(item.unit)}</td><td>${escapar_html(formatar_data(emprestimo.due_date))}</td></tr>`).join('')}</tbody></table></div>`:''}`;
+ if (item.mode === 'individual') return `<h3 class="section-title">Patrimônios</h3><div class="detail-table"><table><thead><tr><th>Patrimônio / série</th><th>Situação</th><th>Responsável</th><th>Ação</th></tr></thead><tbody>${detalhes.assets.map(patrimonio=>`<tr class="${patrimonio.id===idDoPatrimonio?'chosen':''}"><td><strong class="tag-code">${escapar_html(patrimonio.tag)}</strong><small>${escapar_html(patrimonio.serial||'Sem número de série')}</small><small>${escapar_html(patrimonio.condition)}</small></td><td><span class="badge ${patrimonio.state==='maintenance'?'warn':patrimonio.state==='retired'?'gray':''}">${escapar_html(nomes_dos_estados[patrimonio.state])}</span></td><td>${escapar_html(patrimonio.assignee)}${patrimonio.due_date?`<small>Devolver até ${escapar_html(formatar_data(patrimonio.due_date))}</small>`:''}</td><td>${tem_permissao('move')&&patrimonio.state!=='retired'?criar_botao('Movimentar','move','',false,`data-id="${item.id}" data-asset="${patrimonio.id}"`):'—'}</td></tr>`).join('')||'<tr><td colspan="4">Nenhum patrimônio registrado.</td></tr>'}</tbody></table></div>`;
+ return detalhes.loans.length?`<h3 class="section-title">Empréstimos pendentes</h3><div class="detail-table"><table><thead><tr><th>Responsável</th><th>Pendente</th><th>Prazo</th></tr></thead><tbody>${detalhes.loans.map(emprestimo=>`<tr><td>${escapar_html(emprestimo.assignee)}</td><td>${emprestimo.quantity-emprestimo.returned} ${escapar_html(item.unit)}</td><td>${escapar_html(formatar_data(emprestimo.due_date))}</td></tr>`).join('')}</tbody></table></div>`:'';
 }
 function montar_dado_da_ficha(rotulo, valor) { return `<div><dt>${rotulo}</dt><dd>${escapar_html(valor)}</dd></div>`; }
 // Fichas de item, cadastro, fotos e movimentações.
 async function abrir_detalhe_do_item(idDoItem, idDoPatrimonio = null) {
- await garantir_localizacoes();
  const detalhes = await chamar_api('/items/'+idDoItem), item = detalhes.item;
  const imagem = item.photo_id?`<img src="${escapar_html(montar_url_da_api('/photos/'+item.photo_id))}" alt="Foto do item">`:criar_icone_svg(item.mode==='individual'?'monitor':'box');
  const botoesDeAcao = (tem_permissao('write')&&item.photo_id?criar_botao('Ajustar destaque','edit-crop','edit',false,`data-id="${item.id}"`):'') + (tem_permissao('move')?criar_botao('Movimentar','move','activity',true,`data-id="${item.id}" ${idDoPatrimonio?`data-asset="${idDoPatrimonio}"`:''}`):'') + criar_botao('Etiquetas QR','labels','scan',false,`data-id="${item.id}"`);
@@ -688,11 +665,6 @@ function montar_html_do_formulario_de_item(item = null) {
      </select>
     </label>
     ${item ? '' : `
-    <label class="span-2">
-     Localização
-     <select name="location_id">${opcoes_de_localizacao('', estado.localizacoes, true)}</select>
-     <small id="location-help" hidden>Cadastre um local na aba Localizações para informar saldo inicial.</small>
-    </label>
     <label class="span-2" id="serials-group" hidden>
      Números de série
      <textarea name="serials" placeholder="Uma série por unidade, se houver"></textarea>
@@ -726,7 +698,6 @@ function montar_html_do_formulario_de_item(item = null) {
  </form>`;
 }
 async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false, abrirAjusteDeFoto = false) {
- await garantir_localizacoes();
  const detalhesDoCadastro = idDoItem ? await chamar_api('/items/'+idDoItem) : null;
  const item = detalhesDoCadastro?.item || null;
  const dialog = abrir_modal(item?'Editar cadastro':'Cadastrar item',montar_html_do_formulario_de_item(item));
@@ -757,17 +728,6 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
  }
  consultar_elementos('[data-step]',form).forEach(tab=>tab.addEventListener('click',()=>tab.dataset.step==='identity'?mostrarEtapa('identity'):avancarParaEstoque()));
  back.addEventListener('click',()=>etapa==='stock'?mostrarEtapa('identity'):fechar_modal());
- if (!item) {
-  const campoQuantidade = form.elements.quantity;
-  const seletorDeLocalizacao = form.elements.location_id;
-  const sincronizarLocalizacao = () => {
-   seletorDeLocalizacao.required = campoQuantidade.valueAsNumber > 0;
-   consultar_elemento('#location-help',form).hidden = estado.localizacoes.length > 0 || !seletorDeLocalizacao.required;
-  };
-  campoQuantidade.addEventListener('input',sincronizarLocalizacao);
-  form.addEventListener('submit',sincronizarLocalizacao,true);
-  sincronizarLocalizacao();
- }
  const minimoPermitido = form.elements.minimum, metaDeReposicao = form.elements.target;
  function validarMeta() {
   metaDeReposicao.setCustomValidity(metaDeReposicao.valueAsNumber<minimoPermitido.valueAsNumber?'A meta deve ser igual ou maior que o mínimo.':'');
@@ -955,7 +915,7 @@ async function abrir_formulario_de_item(idDoItem = null, iniciarPelaFoto = false
    dadosEnviados.unit=form.elements.unit.value;
    dadosEnviados.minimum=Number(data.get('minimum'));dadosEnviados.target=Number(data.get('target'));
    if(!item){
-    dadosEnviados.mode=data.get('mode');dadosEnviados.sku=data.get('sku');dadosEnviados.quantity=Number(data.get('quantity'));dadosEnviados.location_id=Number(data.get('location_id'))||null;
+    dadosEnviados.mode=data.get('mode');dadosEnviados.sku=data.get('sku');dadosEnviados.quantity=Number(data.get('quantity'));
     if(dadosEnviados.mode==='individual'){
      const serials=data.get('serials').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
      if(serials.length&&serials.length!==dadosEnviados.quantity)throw new Error('Informe uma série por unidade ou deixe o campo vazio.');
@@ -1042,8 +1002,6 @@ function montar_html_do_formulario_de_movimentacao(item, detalhes, tiposDeMovime
      Quantidade
      <input name="quantity" type="number" min="1" max="1000000" value="1" step="1">
     </label>
-    <label data-field="source_id">Local de origem<select name="source_id"></select></label>
-    <label data-field="destination_id">Local de destino<select name="destination_id"></select></label>
     <label class="span-2" data-field="loan_id">
      Empréstimo a devolver
      <select name="loan_id">
@@ -1085,13 +1043,12 @@ function montar_html_do_formulario_de_movimentacao(item, detalhes, tiposDeMovime
 }
 
 async function abrir_formulario_de_movimentacao(idDoItem, idDoPatrimonio = null, tipoInicial = null) {
- await garantir_localizacoes();
  const detalhes = await chamar_api('/items/' + idDoItem);
  const item = detalhes.item;
  const controleIndividual = item.mode === 'individual';
  const tiposDeMovimentacao = controleIndividual
-  ? ['in', 'loan', 'return', 'transfer', 'maintenance', 'restore', 'retire']
-  : ['in', 'out', 'loan', 'return', 'transfer', ...(tem_permissao('admin') ? ['adjust_in', 'adjust_out'] : [])];
+  ? ['in', 'loan', 'return', 'maintenance', 'restore', 'retire']
+  : ['in', 'out', 'loan', 'return', ...(tem_permissao('admin') ? ['adjust_in', 'adjust_out'] : [])];
  abrir_modal('Movimentar estoque', montar_html_do_formulario_de_movimentacao(item, detalhes, tiposDeMovimentacao, idDoPatrimonio));
  const formulario = consultar_elemento('#move-form');
  if (tipoInicial) {
@@ -1102,35 +1059,11 @@ async function abrir_formulario_de_movimentacao(idDoItem, idDoPatrimonio = null,
    ? 'return'
    : situacaoDoPatrimonio === 'maintenance' ? 'restore' : 'loan';
  }
- const sincronizarLocalizacoesDaMovimentacao = () => {
-  const {
-   kind: tipo,
-   source_id: campoDeOrigem,
-   destination_id: campoDeDestino,
-   asset_id: campoDePatrimonio
-  } = formulario.elements;
-  if (!campoDeOrigem.disabled) {
-   const locaisComSaldo = estado.localizacoes.filter(localizacao =>
-    (tipo.value !== 'loan' || localizacao.usable) &&
-    detalhes.balances.some(saldo => saldo.location_id === localizacao.id && saldo.quantity > 0));
-   campoDeOrigem.innerHTML = opcoes_de_localizacao(campoDeOrigem.value, locaisComSaldo, true);
-  }
-  if (campoDeDestino.disabled) return;
-  const idDaOrigem = controleIndividual
-   ? detalhes.assets.find(patrimonio => patrimonio.id === Number(campoDePatrimonio.value))?.location_id
-   : Number(campoDeOrigem.value);
-  const locaisDeDestino = tipo.value === 'transfer'
-   ? estado.localizacoes.filter(localizacao => localizacao.id !== idDaOrigem)
-   : estado.localizacoes;
-  campoDeDestino.innerHTML = opcoes_de_localizacao(campoDeDestino.value, locaisDeDestino, tipo.value !== 'maintenance');
- };
  const atualizarCamposDoFormulario = () => {
   const tipo = formulario.elements.kind.value;
   const camposVisiveis = {
    asset_id: controleIndividual && tipo !== 'in',
    quantity: !controleIndividual,
-   source_id: !controleIndividual && ['out', 'loan', 'transfer', 'adjust_out'].includes(tipo),
-   destination_id: ['in', 'return', 'transfer', 'maintenance', 'restore', 'adjust_in'].includes(tipo),
    loan_id: !controleIndividual && tipo === 'return',
    assignee: ['loan', 'out'].includes(tipo),
    due_date: tipo === 'loan',
@@ -1157,17 +1090,15 @@ async function abrir_formulario_de_movimentacao(idDoItem, idDoPatrimonio = null,
    : tipo === 'out' && !controleIndividual ? 'A retirada baixa o saldo sem criar um empréstimo. Para acompanhar devoluções, use Empréstimo.'
    : tipo.startsWith('adjust') ? 'O ajuste corrige uma diferença de contagem. Informe o motivo; o histórico anterior será preservado.'
    : 'A movimentação será registrada com seu nome, data e motivo.';
-  sincronizarLocalizacoesDaMovimentacao();
  };
  formulario.elements.kind.addEventListener('change', atualizarCamposDoFormulario);
- formulario.elements.source_id.addEventListener('change', sincronizarLocalizacoesDaMovimentacao);
- formulario.elements.asset_id.addEventListener('change', sincronizarLocalizacoesDaMovimentacao);
+ formulario.elements.asset_id.addEventListener('change', atualizarCamposDoFormulario);
  atualizarCamposDoFormulario();
  formulario.addEventListener('submit', evento => {
   evento.preventDefault();
   enviar_formulario(formulario, async dadosDoFormulario => {
    const dadosEnviados = Object.fromEntries(dadosDoFormulario);
-   for (const nomeDoCampo of ['quantity', 'source_id', 'destination_id', 'loan_id', 'asset_id', 'ticket_id']) {
+   for (const nomeDoCampo of ['quantity', 'loan_id', 'asset_id', 'ticket_id']) {
     if (nomeDoCampo in dadosEnviados) {
      dadosEnviados[nomeDoCampo] = dadosEnviados[nomeDoCampo] ? Number(dadosEnviados[nomeDoCampo]) : null;
     }
@@ -1183,58 +1114,6 @@ async function abrir_formulario_de_movimentacao(idDoItem, idDoPatrimonio = null,
   });
  });
 }
-async function abrir_formulario_de_localizacao() {
- await garantir_localizacoes();
- const opcoesDeLocalizacaoPai = estado.localizacoes
-  .map(localizacao => `<option value="${localizacao.id}">${escapar_html(localizacao.path)}</option>`)
-  .join('');
- abrir_modal('Nova localização', `
-  <form id="location-form">
-   <div class="form-grid">
-    <label class="span-2">
-     Nome da localização
-     <input name="name" maxlength="100" required placeholder="Ex.: Prateleira 2">
-    </label>
-    <label class="span-2">
-     Dentro de
-     <select name="parent_id">
-      <option value="">Localização principal</option>
-      ${opcoesDeLocalizacaoPai}
-     </select>
-    </label>
-    <label class="check-label span-2">
-     <input type="checkbox" name="usable" checked>
-     Os materiais guardados aqui podem ser usados. Desmarque para locais de quarentena ou manutenção.
-    </label>
-   </div>
-   <p class="error" role="alert"></p>
-   <div class="form-actions">
-    <button class="button close-modal" type="button">Cancelar</button>
-    <button class="button primary" type="submit">Criar localização</button>
-   </div>
-  </form>`);
-
- const form = consultar_elemento('#location-form');
- form.addEventListener('submit', evento => {
-  evento.preventDefault();
-  enviar_formulario(form, async dadosDoFormulario => {
-   const resultado = await chamar_api('/locations', {
-    method: 'POST',
-    data: {
-     name: dadosDoFormulario.get('name'),
-     parent_id: Number(dadosDoFormulario.get('parent_id')) || null,
-     usable: dadosDoFormulario.has('usable')
-    },
-    key: obter_chave_do_formulario(form)
-   });
-   fechar_modal();
-   mostrar_aviso(resultado.message);
-   await atualizar_dados();
-   await renderizar_tela();
-  });
- });
-}
-
 function abrir_formulario_de_usuario() {
  abrir_modal('Novo usuário', `
   <form id="user-form">
@@ -1352,13 +1231,6 @@ function abrir_busca_por_codigo() {
 }
 
 document.addEventListener('click', tratar_falha_assincrona(async evento => {
- if (evento.target.closest('#menu-shade')) {
-  consultar_elemento('.sidebar').classList.remove('open');
-  sincronizar_menu();
-  consultar_elemento('#menu-toggle').focus();
-  return;
- }
-
  const botaoFechar = evento.target.closest('.close-modal');
  if (botaoFechar) { fechar_modal(); return; }
 
@@ -1396,11 +1268,6 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
  if (botaoDeAcao) {
   const idDoRegistro = Number(botaoDeAcao.dataset.id);
   switch (botaoDeAcao.dataset.action) {
-   case 'focus-mode':
-    estado.modoFoco = !estado.modoFoco;
-    await renderizar_tela();
-    consultar_elemento('#focus-toggle').focus();
-    break;
    case 'logout':
     await encerrar_sessao();
     break;
@@ -1427,7 +1294,6 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
    case 'move': await abrir_formulario_de_movimentacao(idDoRegistro, Number(botaoDeAcao.dataset.asset) || null); break;
    case 'restock': await abrir_formulario_de_movimentacao(idDoRegistro, null, 'in'); break;
    case 'all-items': await navegar_para('inventory'); break;
-   case 'new-location': await abrir_formulario_de_localizacao(); break;
    case 'new-provider': abrir_formulario_de_prestador(); break;
    case 'edit-provider': {
     const prestadores = (await chamar_api('/providers')).providers;
@@ -1534,15 +1400,55 @@ consultar_elemento('#auth-form').addEventListener('submit', evento => {
 async function encerrar_sessao() {
  await chamar_api('/auth/logout',{method:'POST',data:{}});
  clearTimeout(temporizador_da_busca); estado.usuario=null; estado.tela='dashboard'; estado.versao++;
- consultar_elemento('.sidebar').classList.remove('open');sincronizar_menu();fechar_modal();await mostrar_tela_de_acesso();
+ fechar_menu_fluvial();fechar_modal();await mostrar_tela_de_acesso();
 }
-consultar_elemento('#menu-toggle').addEventListener('click',()=>{consultar_elemento('.sidebar').classList.add('open');sincronizar_menu();consultar_elemento('.nav-item.active')?.focus();});
-matchMedia('(max-width:900px)').addEventListener('change',sincronizar_menu);
-document.addEventListener('keydown',evento=>{if(evento.key==='Escape'&&consultar_elemento('.sidebar').classList.contains('open')){consultar_elemento('.sidebar').classList.remove('open');sincronizar_menu();consultar_elemento('#menu-toggle').focus();}});
+const botaoDoMenuFlutuante=consultar_elemento('#menu-toggle');
+botaoDoMenuFlutuante.addEventListener('click',alternar_menu_fluvial);
+botaoDoMenuFlutuante.addEventListener('keydown',evento=>{
+ if(!['ArrowDown','ArrowUp'].includes(evento.key))return;
+ evento.preventDefault();
+ if(!consultar_elemento('#speed-dial-menu').classList.contains('is-open'))alternar_menu_fluvial();
+ const itens=consultar_elementos('.speed-dial-item:not([hidden])',consultar_elemento('#speed-dial-menu'));
+ (evento.key==='ArrowUp'?itens.at(-1):itens[0])?.focus();
+});
+const painelDoMenuFlutuante=consultar_elemento('#speed-dial-menu');
+const atualizarAlinhamentoDoMenu=()=>{if(painelDoMenuFlutuante.classList.contains('is-open'))alinhar_menu_fluvial();};
+window.addEventListener('resize',atualizarAlinhamentoDoMenu,{passive:true});
+window.visualViewport?.addEventListener('resize',atualizarAlinhamentoDoMenu,{passive:true});
+if('ResizeObserver'in window){
+ const observadorDaNavbar=new ResizeObserver(atualizarAlinhamentoDoMenu);
+ observadorDaNavbar.observe(consultar_elemento('.mobile-nav'));
+ observadorDaNavbar.observe(botaoDoMenuFlutuante);
+}
+document.addEventListener('pointerdown',evento=>{
+ const painel=consultar_elemento('#speed-dial-menu'), botao=consultar_elemento('#menu-toggle');
+ if(!painel.classList.contains('is-open'))return;
+ const alvo=evento.target;
+ if(!painel.contains(alvo)&&!botao.contains(alvo))fechar_menu_fluvial();
+});
+consultar_elemento('#speed-dial-menu').addEventListener('focusout',()=>requestAnimationFrame(()=>{
+ const painel=consultar_elemento('#speed-dial-menu'), botao=consultar_elemento('#menu-toggle');
+ if(painel.classList.contains('is-open')&&!painel.contains(document.activeElement)&&document.activeElement!==botao)fechar_menu_fluvial();
+}));
+matchMedia('(max-width:900px)').addEventListener('change',evento=>{if(!evento.matches)fechar_menu_fluvial();});
+document.addEventListener('keydown',evento=>{
+ const painel=consultar_elemento('#speed-dial-menu');
+ if(!painel.classList.contains('is-open'))return;
+ if(evento.key==='Escape'){evento.preventDefault();fechar_menu_fluvial(true);return;}
+ const itemAtual=evento.target.closest?.('.speed-dial-item');
+ if(!itemAtual)return;
+ const itens=consultar_elementos('.speed-dial-item:not([hidden])',painel);
+ const indice=itens.indexOf(itemAtual);
+ let proximo;
+ if(evento.key==='ArrowUp')proximo=itens[(indice-1+itens.length)%itens.length];
+ else if(evento.key==='ArrowDown')proximo=itens[(indice+1)%itens.length];
+ else if(evento.key==='Home')proximo=itens[0];
+ else if(evento.key==='End')proximo=itens.at(-1);
+ if(proximo){evento.preventDefault();proximo.focus();}
+});
 consultar_elemento('#modal').addEventListener('close',parar_camera);
 consultar_elemento('#modal').addEventListener('click',evento=>{if(evento.target===consultar_elemento('#modal')){const retangulo=evento.target.getBoundingClientRect();if(evento.clientX<retangulo.left||evento.clientX>retangulo.right||evento.clientY<retangulo.top||evento.clientY>retangulo.bottom)fechar_modal();}});
 inserir_icones();
 configurar_magnificacao_do_dock();
-sincronizar_menu();
 iniciar_interface().catch(erro=>{ consultar_elemento('#boot').hidden=false;consultar_elemento('#boot').textContent='Não foi possível abrir o inventário: '+erro.message; });
-setInterval(tratar_falha_assincrona(async()=>{if(estado.usuario&&!document.hidden){const dadosMudaram=await atualizar_dados({incluirLocalizacoes:false});if(dadosMudaram&&['dashboard','alerts'].includes(estado.tela)&&!consultar_elemento('#modal').open)await renderizar_tela();}}),60000);
+setInterval(tratar_falha_assincrona(async()=>{if(estado.usuario&&!document.hidden){const dadosMudaram=await atualizar_dados();if(dadosMudaram&&['dashboard','alerts'].includes(estado.tela)&&!consultar_elemento('#modal').open)await renderizar_tela();}}),60000);

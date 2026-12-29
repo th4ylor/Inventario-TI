@@ -33,7 +33,7 @@ percorre a aplicação. Use-o como ponto de partida antes de alterar uma regra.
    `inventory/security.py`. Ele exige uma chave de idempotência e grava a
    resposta junto com os dados na mesma transação.
 4. A rota delega a regra de negócio a `inventory/domain.py` quando a operação
-   envolve estoque, localização ou patrimônio.
+   envolve estoque ou patrimônio.
 5. `inventory/db.py` fornece a conexão SQLite da requisição e controla o
    commit ou rollback da transação.
 6. A interface atualiza os dados visíveis após receber a resposta.

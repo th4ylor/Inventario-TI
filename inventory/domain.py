@@ -50,13 +50,16 @@ def ler_inteiro(dados, campo, minimo=0, maximo=1000000, padrao=None):
     return valor
 
 
-def validar_localizacao(valor):
-    """Confirma que o identificador informado pertence a uma localização existente."""
-    if type(valor) is not int or not 1 <= valor <= 2**63 - 1:
-        raise ErroDaAplicacao("Selecione uma localização válida.")
-    if not obter_banco().execute("SELECT 1 FROM locations WHERE id=?", (valor,)).fetchone():
-        raise ErroDaAplicacao("Selecione uma localização válida.")
-    return valor
+def obter_deposito_interno():
+    """Retorna o identificador técnico usado pelo esquema legado do banco."""
+    banco = obter_banco()
+    local = banco.execute("SELECT id FROM locations ORDER BY id LIMIT 1").fetchone()
+    if local:
+        return local["id"]
+    return banco.execute(
+        "INSERT INTO locations(name,parent_id,usable,created_at) VALUES('Estoque geral',NULL,1,?)",
+        (agora_utc(),),
+    ).lastrowid
 
 
 def validar_categoria_oficial(valor):
@@ -89,22 +92,6 @@ def buscar_item_ou_erro(item_id):
     return dict(item)
 
 
-def listar_localizacoes():
-    """Lista localizações e monta o caminho completo de cada uma."""
-    locais = [dict(linha) for linha in obter_banco().execute(
-        "SELECT * FROM locations ORDER BY name COLLATE NOCASE"
-    )]
-    local_por_id = {local["id"]: local for local in locais}
-    for local in locais:
-        partes_do_caminho = [local["name"]]
-        id_pai = local["parent_id"]
-        while id_pai in local_por_id:
-            partes_do_caminho.insert(0, local_por_id[id_pai]["name"])
-            id_pai = local_por_id[id_pai]["parent_id"]
-        local["path"] = " / ".join(partes_do_caminho)
-    return sorted(locais, key=lambda local: local["path"].casefold())
-
-
 def listar_itens(consulta="", categoria="", somente_abaixo_do_minimo=False):
     """Lista itens com saldos calculados e filtros do catálogo aplicados."""
     linhas_do_banco = obter_banco().execute(
@@ -115,16 +102,13 @@ def listar_itens(consulta="", categoria="", somente_abaixo_do_minimo=False):
                 WHEN i.mode = 'bulk' THEN COALESCE((
                     SELECT SUM(b.quantity)
                     FROM balances b
-                    JOIN locations l ON l.id = b.location_id
-                    WHERE b.item_id = i.id AND l.usable = 1
+                    WHERE b.item_id = i.id
                 ), 0)
                 ELSE (
                     SELECT COUNT(*)
                     FROM assets a
-                    JOIN locations l ON l.id = a.location_id
                     WHERE a.item_id = i.id
                       AND a.state = 'available'
-                      AND l.usable = 1
                 )
             END AS available,
             CASE
@@ -208,9 +192,9 @@ def atualizar_alerta_de_estoque(item_id):
 
 def listar_movimentacoes(item_id=None, limite=100):
     """Lista o histórico, opcionalmente filtrado por item e quantidade de linhas."""
-    consulta_sql = """SELECT m.*,i.name item_name,i.sku,i.unit,a.tag,l1.name source_name,l2.name destination_name
-     FROM movements m JOIN items i ON i.id=m.item_id LEFT JOIN assets a ON a.id=m.asset_id
-     LEFT JOIN locations l1 ON l1.id=m.source_id LEFT JOIN locations l2 ON l2.id=m.destination_id"""
+    consulta_sql = """SELECT m.id,m.item_id,m.asset_id,m.kind,m.quantity,m.actor,m.actor_name,m.assignee,m.reason,m.ticket_id,m.created_at,
+     i.name item_name,i.sku,i.unit,a.tag
+     FROM movements m JOIN items i ON i.id=m.item_id LEFT JOIN assets a ON a.id=m.asset_id"""
     filtro_item = " WHERE m.item_id=?" if item_id else ""
     parametros = (item_id, limite) if item_id else (limite,)
     consulta = consulta_sql + filtro_item + " ORDER BY m.id DESC LIMIT ?"
@@ -265,14 +249,23 @@ def registrar_movimentacao(
     )
 
 
-def alterar_saldo(item_id, localizacao_id, variacao):
-    """Soma ou subtrai unidades sem permitir saldo negativo."""
+def alterar_saldo(item_id, variacao):
+    """Soma ou subtrai unidades do saldo total, consolidando novos recebimentos."""
     if variacao > 0:
-        obter_banco().execute("INSERT INTO balances VALUES(?,?,?) ON CONFLICT(item_id,location_id) DO UPDATE SET quantity=quantity+excluded.quantity", (item_id, localizacao_id, variacao))
+        id_interno = obter_deposito_interno()
+        obter_banco().execute("INSERT INTO balances VALUES(?,?,?) ON CONFLICT(item_id,location_id) DO UPDATE SET quantity=quantity+excluded.quantity", (item_id, id_interno, variacao))
     else:
-        linhas_alteradas = obter_banco().execute("UPDATE balances SET quantity=quantity+? WHERE item_id=? AND location_id=? AND quantity>=?", (variacao, item_id, localizacao_id, -variacao)).rowcount
-        if linhas_alteradas != 1:
-            raise ErroDaAplicacao("Saldo insuficiente nesta localização. Confira o estoque.", 409)
+        banco = obter_banco()
+        restante = -variacao
+        saldos = banco.execute("SELECT location_id,quantity FROM balances WHERE item_id=? AND quantity>0 ORDER BY location_id", (item_id,)).fetchall()
+        if sum(saldo["quantity"] for saldo in saldos) < restante:
+            raise ErroDaAplicacao("Saldo insuficiente. Confira o estoque.", 409)
+        for saldo in saldos:
+            debitar = min(restante, saldo["quantity"])
+            banco.execute("UPDATE balances SET quantity=quantity-? WHERE item_id=? AND location_id=?", (debitar, item_id, saldo["location_id"]))
+            restante -= debitar
+            if not restante:
+                break
 
 
 def validar_prazo_devolucao(dados):
@@ -358,17 +351,15 @@ def cadastrar_item(dados):
     if tipo_de_controle == "bulk":
         quantidade = ler_inteiro(dados, "quantity", padrao=0)
         if quantidade:
-            localizacao_destino = validar_localizacao(dados.get("location_id"))
-            alterar_saldo(id_do_item, localizacao_destino, quantidade)
-            registrar_movimentacao(id_do_item, "in", quantidade, "Contagem inicial confirmada", destino=localizacao_destino)
+            alterar_saldo(id_do_item, quantidade)
+            registrar_movimentacao(id_do_item, "in", quantidade, "Contagem inicial confirmada")
     else:
         patrimonios = dados.get("assets", [])
         if not isinstance(patrimonios, list) or len(patrimonios) > 100 or any(not isinstance(patrimonio, dict) for patrimonio in patrimonios):
             raise ErroDaAplicacao("Envie até 100 equipamentos por cadastro.")
         if patrimonios:
-            localizacao_destino = validar_localizacao(dados.get("location_id"))
             for patrimonio in patrimonios:
-                adicionar_patrimonio(id_do_item, patrimonio, localizacao_destino, "Contagem inicial confirmada")
+                adicionar_patrimonio(id_do_item, patrimonio, obter_deposito_interno(), "Contagem inicial confirmada")
     anexar_fotos(id_do_item, dados.get("photo_ids", []))
     registrar_auditoria("item_created", id_do_item, {"mode": tipo_de_controle})
     atualizar_alerta_de_estoque(id_do_item)
@@ -447,22 +438,13 @@ def movimentar_item(item_id, dados):
     chamado_id = dados.get("ticket_id") or None
     if chamado_id is not None:
         chamado_id = ler_inteiro({"ticket_id": chamado_id}, "ticket_id", 1, 2147483647)
-    origem, destino = None, None
     if item["mode"] == "bulk":
-        if tipo not in ("in", "out", "loan", "return", "transfer", "adjust_in", "adjust_out"):
+        if tipo not in ("in", "out", "loan", "return", "adjust_in", "adjust_out"):
             raise ErroDaAplicacao("Movimentação inválida para controle por quantidade.")
         if tipo.startswith("adjust"):
             exigir_permissao("admin")
         quantidade = ler_inteiro(dados, "quantity", 1)
-        if tipo in ("out", "loan", "transfer", "adjust_out"):
-            origem = validar_localizacao(dados.get("source_id"))
-        if tipo in ("in", "return", "transfer", "adjust_in"):
-            destino = validar_localizacao(dados.get("destination_id"))
-        if tipo == "transfer" and origem == destino:
-            raise ErroDaAplicacao("Origem e destino devem ser diferentes.")
         if tipo == "loan":
-            if not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (origem,)).fetchone()[0]:
-                raise ErroDaAplicacao("Materiais em local indisponível não podem ser emprestados.", 409)
             if not responsavel:
                 raise ErroDaAplicacao("Informe quem recebeu o empréstimo.")
             prazo = validar_prazo_devolucao(dados)
@@ -474,50 +456,42 @@ def movimentar_item(item_id, dados):
                 raise ErroDaAplicacao("Quantidade de devolução superior ao empréstimo pendente.", 409)
             responsavel = emprestimo["assignee"]
             obter_banco().execute("UPDATE loans SET returned=returned+? WHERE id=?", (quantidade, id_do_emprestimo))
-        if origem:
-            alterar_saldo(item_id, origem, -quantidade)
-        if destino:
-            alterar_saldo(item_id, destino, quantidade)
-        registrar_movimentacao(item_id, tipo, quantidade, motivo, origem, destino, responsavel=responsavel, chamado_id=chamado_id)
+        if tipo in ("out", "loan", "adjust_out"):
+            alterar_saldo(item_id, -quantidade)
+        elif tipo in ("in", "return", "adjust_in"):
+            alterar_saldo(item_id, quantidade)
+        registrar_movimentacao(item_id, tipo, quantidade, motivo, responsavel=responsavel, chamado_id=chamado_id)
     else:
         if tipo == "in":
-            destino = validar_localizacao(dados.get("destination_id"))
-            adicionar_patrimonio(item_id, dados, destino, motivo, chamado_id)
+            adicionar_patrimonio(item_id, dados, obter_deposito_interno(), motivo, chamado_id)
         else:
             id_do_patrimonio = ler_inteiro(dados, "asset_id", 1)
             patrimonio = obter_banco().execute("SELECT * FROM assets WHERE id=? AND item_id=?", (id_do_patrimonio, item_id)).fetchone()
             if not patrimonio:
                 raise ErroDaAplicacao("Equipamento não encontrado.", 404)
-            origem = patrimonio["location_id"]
             situacao = patrimonio["state"]
             prazo = None
             if tipo in ("loan", "out") and situacao == "available":
-                if not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (origem,)).fetchone()[0]:
-                    raise ErroDaAplicacao("Equipamento em local indisponível não pode ser entregue para uso.", 409)
                 if not responsavel:
                     raise ErroDaAplicacao("Informe o responsável pelo equipamento.")
                 situacao = "in_use"
                 prazo = validar_prazo_devolucao(dados)
             elif tipo == "return" and situacao == "in_use":
-                situacao, destino = "available", validar_localizacao(dados.get("destination_id"))
-            elif tipo == "transfer" and situacao == "available":
-                destino = validar_localizacao(dados.get("destination_id"))
-                if origem == destino:
-                    raise ErroDaAplicacao("Origem e destino devem ser diferentes.")
+                situacao = "available"
             elif tipo == "maintenance" and situacao in ("available", "in_use"):
-                situacao, destino = "maintenance", validar_localizacao(dados.get("destination_id"))
+                situacao = "maintenance"
             elif tipo == "restore" and situacao == "maintenance":
-                situacao, destino = "available", validar_localizacao(dados.get("destination_id"))
+                situacao = "available"
             elif tipo == "retire" and situacao != "retired":
                 situacao = "retired"
             else:
                 raise ErroDaAplicacao("O estado atual do equipamento não permite esta movimentação.", 409)
             obter_banco().execute(
-                "UPDATE assets SET state=?,location_id=?,assignee=?,due_date=?,condition=? WHERE id=?",
-                (situacao, destino if destino is not None else origem, responsavel if situacao == "in_use" else "", prazo,
+                "UPDATE assets SET state=?,assignee=?,due_date=?,condition=? WHERE id=?",
+                (situacao, responsavel if situacao == "in_use" else "", prazo,
                  ler_texto(dados, "condition", 100, padrao=patrimonio["condition"]), id_do_patrimonio),
             )
-            registrar_movimentacao(item_id, tipo, 1, motivo, origem, destino, id_do_patrimonio, responsavel, chamado_id)
+            registrar_movimentacao(item_id, tipo, 1, motivo, patrimonio_id=id_do_patrimonio, responsavel=responsavel, chamado_id=chamado_id)
     obter_banco().execute("UPDATE items SET updated_at=? WHERE id=?", (agora_utc(), item_id))
     atualizar_alerta_de_estoque(item_id)
     return {"message": "Movimentação registrada."}, 201

@@ -36,7 +36,6 @@
           <button data-view="inventory" class="nav-item" title="Catálogo" aria-label="Catálogo"><span data-icon="box"></span><span class="nav-label">Catálogo</span></button>
           <button data-view="movements" class="nav-item" title="Movimentações" aria-label="Movimentações"><span data-icon="activity"></span><span class="nav-label">Movimentações</span></button>
           <button data-view="alerts" class="nav-item" title="Reposição" aria-label="Reposição"><span class="nav-icon-wrap"><span data-icon="bell"></span><span id="nav-alert-count" class="nav-count" hidden></span></span><span class="nav-label">Reposição</span></button>
-          <button data-view="locations" class="nav-item" title="Localizações" aria-label="Localizações"><span data-icon="location"></span><span class="nav-label">Localizações</span></button>
           <button data-view="providers" class="nav-item" title="Prestadores" aria-label="Prestadores"><span data-icon="briefcase"></span><span class="nav-label">Prestadores</span></button>
         </nav>
         <nav class="secondary-nav" aria-label="Administração">
@@ -45,12 +44,10 @@
         </nav>
       </div>
     </aside>
-    <button id="menu-shade" class="menu-shade" aria-label="Fechar menu" hidden></button>
     <main id="main" tabindex="-1">
       <div class="mobile-brand"><img src="/static/mark.svg" alt="" width="28" height="28"><strong>Casa Nova</strong><span>Inventário de TI</span></div>
       <header class="page-heading">
         <div class="page-title-wrap">
-          <p id="user-greeting" class="user-greeting" hidden>Olá, <span id="user-name"></span>!</p>
           <h1 id="page-title">Visão geral</h1>
         </div>
         <div class="heading-actions" id="heading-actions"></div>
@@ -61,7 +58,17 @@
       <button type="button" class="mobile-tab" data-view="dashboard" aria-label="Início"><span data-icon="dashboard"></span><span class="nav-label">Início</span></button>
       <button type="button" class="mobile-tab" data-view="inventory" aria-label="Catálogo"><span data-icon="box"></span><span class="nav-label">Catálogo</span></button>
       <button type="button" class="mobile-tab" data-view="alerts" aria-label="Reposição"><span class="mobile-tab-icon"><span data-icon="bell"></span><span id="mobile-alert-dot" class="mobile-alert-dot" hidden></span></span><span class="nav-label">Reposição</span></button>
-      <button type="button" class="mobile-tab" id="menu-toggle" aria-label="Abrir menu" aria-controls="navigation" aria-expanded="false"><span data-icon="menu"></span><span class="nav-label">Mais</span></button>
+      <button type="button" class="mobile-tab" data-view="providers" aria-label="Prestadores"><span data-icon="briefcase"></span><span class="nav-label">Prestadores</span></button>
+      <button type="button" class="mobile-tab" id="menu-toggle" aria-label="Abrir menu de navegação" aria-controls="speed-dial-menu" aria-haspopup="menu" aria-expanded="false"><span data-icon="menu"></span><span class="nav-label">Mais</span></button>
+      <div id="speed-dial-menu" class="mobile-speed-dial" role="menu" aria-label="Mais opções de navegação" aria-hidden="true" inert>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="dashboard" style="--option-index:0"><span data-icon="dashboard"></span><span>Visão geral</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="inventory" style="--option-index:1"><span data-icon="box"></span><span>Catálogo</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="movements" style="--option-index:2"><span data-icon="activity"></span><span>Movimentações</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="alerts" style="--option-index:3"><span data-icon="bell"></span><span>Reposição</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="providers" style="--option-index:4"><span data-icon="briefcase"></span><span>Prestadores</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="settings" style="--option-index:5"><span data-icon="settings"></span><span>Configurações</span></button>
+        <button type="button" class="speed-dial-item" role="menuitem" data-view="users" id="speed-dial-users" style="--option-index:6" hidden><span data-icon="users"></span><span>Usuários e acessos</span></button>
+      </div>
     </nav>
   </div>
   <dialog id="modal" aria-labelledby="modal-title" data-liquid-glass data-lg-depth="10" data-lg-strength="28" data-lg-cab="1.2" data-lg-blur="16" data-lg-saturate="1.4" data-lg-brightness="1.04">

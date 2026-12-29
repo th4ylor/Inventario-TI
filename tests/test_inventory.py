@@ -33,7 +33,6 @@ class TestesDoInventario(unittest.TestCase):
         resultado = self.cliente.post('/api/auth/setup', json={'username':'test-admin','name':'Administrador de teste','password':'temporary-testing-password'}, headers={'X-CSRF-Token':self.token_csrf})
         self.assertEqual(resultado.status_code,201,resultado.json)
         self.token_csrf=resultado.json['csrf']
-        self.localizacao = self.cliente.get('/api/locations').json['locations'][0]['id']
 
     def tearDown(self):
         self.diretorio_temporario.cleanup()
@@ -50,7 +49,6 @@ class TestesDoInventario(unittest.TestCase):
         dados_do_item={
             'name':'Adaptador de teste','category':'Rede','mode':modo,
             'minimum':minimo,'target':meta,'quantity':quantidade,
-            'location_id':self.localizacao,
         }
         if modo=='individual':
             dados_do_item['assets']=[{'serial':f'TEST-{secrets.token_hex(4)}'} for _ in range(quantidade)]
@@ -62,7 +60,6 @@ class TestesDoInventario(unittest.TestCase):
     def movimentar_item_teste(self,id_do_item,tipo_da_movimentacao,quantidade=1,**campos_extras):
         dados_da_movimentacao = {
             'kind':tipo_da_movimentacao,'quantity':quantidade,
-            'source_id':self.localizacao,'destination_id':self.localizacao,
             'reason':'Movimentação de teste','assignee':'Colaborador de teste',
             **campos_extras,
         }
@@ -83,24 +80,6 @@ class TestesDoInventario(unittest.TestCase):
     def test_inventario_comeca_vazio_e_configuracao_nao_pode_se_repetir(self):
         self.assertEqual(self.cliente.get('/api/summary').json['catalog_count'],0)
         self.assertEqual(self.enviar_requisicao('/api/auth/setup',{'username':'another','name':'Outra conta','password':'temporary-testing-password'}).status_code,409)
-
-    def test_banco_recupera_localizacao_ausente_ao_reiniciar(self):
-        database = self.aplicacao.config['DATABASE']
-        with self.aplicacao.app_context(), transacao():
-            obter_banco().execute('DELETE FROM locations')
-        inicializar_banco(database)
-        inicializar_banco(database)
-        locations = self.cliente.get('/api/locations').json['locations']
-        self.assertEqual([loc['name'] for loc in locations], ['Sala de TI'])
-        self.localizacao = locations[0]['id']
-        item = self.cadastrar_item_teste(quantidade=2)
-        self.assertEqual(self.consultar_detalhe(item)['balances'][0]['location_id'], self.localizacao)
-        self.assertEqual(self.movimentar_item_teste(item, 'in', destination_id=2**64).status_code, 400)
-        self.assertEqual(self.consultar_detalhe(item)['item']['available'], 2)
-        with self.aplicacao.app_context(), transacao():
-            obter_banco().execute('UPDATE locations SET name=? WHERE id=?', ('Almoxarifado', self.localizacao))
-        inicializar_banco(database)
-        self.assertEqual([loc['name'] for loc in self.cliente.get('/api/locations').json['locations']], ['Almoxarifado'])
 
     def test_migracao_v1_remove_vinculos_de_capas_e_preserva_fotos_e_itens(self):
         database = self.raiz_temporaria / 'legacy.sqlite3'
@@ -201,7 +180,7 @@ class TestesDoInventario(unittest.TestCase):
 
     def test_entrada_sem_motivo_adiciona_estoque_e_registra_historico(self):
         item = self.cadastrar_item_teste(quantidade=0)
-        entry = {'kind':'in', 'quantity':10, 'destination_id':self.localizacao}
+        entry = {'kind':'in', 'quantity':10}
         self.assertEqual(self.enviar_requisicao(f'/api/items/{item}/movements', entry).status_code, 201)
         detail = self.consultar_detalhe(item)
         self.assertEqual(detail['item']['available'], 10)
@@ -210,7 +189,7 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.movimentar_item_teste(item, 'out', reason='').status_code, 400)
 
     def test_excesso_de_saida_reverte_e_repeticao_identica_ocorre_uma_vez(self):
-        item=self.cadastrar_item_teste(10); payload={'kind':'out','quantity':4,'source_id':self.localizacao,'reason':'Entrega de teste'}
+        item=self.cadastrar_item_teste(10); payload={'kind':'out','quantity':4,'reason':'Entrega de teste'}
         key=secrets.token_hex(16)
         first=self.enviar_requisicao(f'/api/items/{item}/movements',payload,chave=key)
         self.assertEqual(first.status_code,201)
@@ -254,18 +233,6 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.movimentar_item_teste(device, 'return', asset_id=asset).status_code, 201)
         self.assertEqual(self.cliente.get('/api/movements?view=pending').json['deliveries'], [])
 
-    def test_transferencias_quarentena_e_localizacoes_hierarquicas(self):
-        quarantine=self.enviar_requisicao('/api/locations',{'name':'Quarentena','parent_id':self.localizacao,'usable':False}).json['id']
-        child=self.enviar_requisicao('/api/locations',{'name':'Caixa','parent_id':quarantine,'usable':True}).json['id']
-        locations=self.cliente.get('/api/locations').json['locations']
-        self.assertEqual(next(row for row in locations if row['id']==child)['usable'],0)
-        item=self.cadastrar_item_teste(5)
-        self.assertEqual(self.movimentar_item_teste(item,'transfer',4,destination_id=child).status_code,201)
-        detail=self.consultar_detalhe(item)
-        self.assertEqual(detail['item']['available'],1)
-        self.assertEqual(sum(row['quantity'] for row in detail['balances']),5)
-        self.assertEqual(self.movimentar_item_teste(item,'transfer',1).status_code,400)
-
     def test_ciclo_de_vida_do_patrimonio_e_impede_dupla_atribuicao(self):
         item=self.cadastrar_item_teste(1,'individual',minimo=0,meta=1)
         asset=self.consultar_detalhe(item)['assets'][0]['id']
@@ -279,21 +246,14 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(self.movimentar_item_teste(item,'retire',asset_id=asset).status_code,201)
         self.assertEqual(self.movimentar_item_teste(item,'restore',asset_id=asset).status_code,409)
 
-    def test_patrimonio_em_quarentena_nao_pode_ser_atribuido_e_unidade_nao_pode_mudar(self):
-        quarantine=self.enviar_requisicao('/api/locations',{'name':'Quarentena','usable':False}).json['id']
+    def test_unidade_nao_pode_mudar(self):
         item=self.cadastrar_item_teste(1,'individual',minimo=0,meta=1)
-        asset=self.consultar_detalhe(item)['assets'][0]['id']
-        self.assertEqual(self.movimentar_item_teste(item,'transfer',asset_id=asset,destination_id=quarantine).status_code,201)
-        self.assertEqual(self.movimentar_item_teste(item,'loan',asset_id=asset).status_code,409)
         self.assertEqual(self.enviar_requisicao(f'/api/items/{item}',{'unit':'m'},metodo='PATCH').status_code,400)
-        bulk=self.cadastrar_item_teste(2,minimo=0,meta=1)
-        self.assertEqual(self.movimentar_item_teste(bulk,'transfer',2,destination_id=quarantine).status_code,201)
-        self.assertEqual(self.movimentar_item_teste(bulk,'loan',1,source_id=quarantine).status_code,409)
 
     def test_numero_de_serie_duplicado_reverte_item_e_unidades(self):
         self.cadastrar_item_teste(1,'individual',assets=[{'serial':'SERIAL-UNICO'}])
         before=self.cliente.get('/api/summary').json['catalog_count']
-        response=self.enviar_requisicao('/api/items',{'name':'Outro modelo','category':'Rede','mode':'individual','location_id':self.localizacao,'assets':[{'serial':'NOVA-SERIE'},{'serial':'serial-unico'}]})
+        response=self.enviar_requisicao('/api/items',{'name':'Outro modelo','category':'Rede','mode':'individual','assets':[{'serial':'NOVA-SERIE'},{'serial':'serial-unico'}]})
         self.assertEqual(response.status_code,409)
         self.assertEqual(self.cliente.get('/api/summary').json['catalog_count'],before)
         with self.aplicacao.app_context():self.assertIsNone(obter_banco().execute("SELECT 1 FROM assets WHERE serial='NOVA-SERIE'").fetchone())
@@ -395,16 +355,12 @@ class TestesDoInventario(unittest.TestCase):
         self.assertEqual(external.get('/api/summary',headers=headers).status_code,403)
         headers,_=self.criar_cabecalhos_assinados('/api/items',timestamp=int(time.time())-120)
         self.assertEqual(external.get('/api/items',headers=headers).status_code,403)
-        headers,content=self.criar_cabecalhos_assinados('/api/locations','POST',{'name':'Test'},scopes=['read'])
-        self.assertEqual(external.post('/api/locations',data=content,headers=headers).status_code,403)
-        headers,content=self.criar_cabecalhos_assinados('/api/locations','POST',{'name':'Test'})
-        self.assertEqual(external.post('/api/locations',data=content+b' ',headers=headers).status_code,403)
 
     def test_saidas_concorrentes_nao_excedem_o_saldo_disponivel(self):
         item=self.cadastrar_item_teste(1)
         path=f'/api/items/{item}/movements'
         def retirar_estoque(_):
-            headers,content=self.criar_cabecalhos_assinados(path,'POST',{'kind':'out','quantity':1,'source_id':self.localizacao,'reason':'Teste de concorrência'})
+            headers,content=self.criar_cabecalhos_assinados(path,'POST',{'kind':'out','quantity':1,'reason':'Teste de concorrência'})
             with self.aplicacao.test_client() as client:return client.post(path,data=content,headers=headers).status_code
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(retirar_estoque,range(2)))
         self.assertEqual(sorted(results),[201,409])

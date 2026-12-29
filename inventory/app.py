@@ -190,10 +190,6 @@ def create_app(configuracoes_sobrescritas=None):
                 "features": {"gallery": True, "vision": bool(aplicacao.config["GROQ_API_KEY"] or aplicacao.config["OPENAI_API_KEY"]), "email": bool(aplicacao.config["SMTP_HOST"] and aplicacao.config["ALERT_FROM"] and aplicacao.config["ALERT_TO"]), "integration": aplicacao.config["INTEGRATION_ENABLED"]},
                 "ticket_url": "/chamado_claude/ti?id_chamado=" if g.actor["source"] == "erp" else None}
 
-    @aplicacao.get("/api/locations")
-    def listar_localizacoes_api():
-        return {"locations": domain.listar_localizacoes()}
-
     @aplicacao.get("/api/providers")
     def listar_prestadores_api():
         consulta = request.args.get("q", "").strip()[:200]
@@ -246,25 +242,6 @@ def create_app(configuracoes_sobrescritas=None):
         registrar_auditoria("provider_changed", provider_id, {"name": nome, "status": situacao})
         return {"message": "Cadastro do prestador atualizado."}
 
-    @aplicacao.post("/api/locations")
-    @proteger_mutacao("write")
-    def criar_localizacao_api():
-        dados = ler_corpo_json()
-        nome = domain.ler_texto(dados, "name", 100, True)
-        localizacao_pai = (
-            domain.validar_localizacao(dados["parent_id"])
-            if dados.get("parent_id") is not None
-            else None
-        )
-        disponivel = dados.get("usable", True)
-        if not isinstance(disponivel, bool):
-            raise ErroDaAplicacao("Disponibilidade da localização inválida.")
-        if disponivel and localizacao_pai and not obter_banco().execute("SELECT usable FROM locations WHERE id=?", (localizacao_pai,)).fetchone()[0]:
-            disponivel = False
-        id_da_localizacao = obter_banco().execute("INSERT INTO locations(name,parent_id,usable,created_at) VALUES(?,?,?,?)", (nome, localizacao_pai, int(disponivel), agora_utc())).lastrowid
-        registrar_auditoria("location_created", id_da_localizacao, {"name": nome, "usable": disponivel})
-        return {"id": id_da_localizacao, "message": "Localização cadastrada."}, 201
-
     @aplicacao.get("/api/items")
     def listar_itens_api():
         consulta, categoria = request.args.get("q", "")[:200], request.args.get("category", "")[:80]
@@ -276,8 +253,7 @@ def create_app(configuracoes_sobrescritas=None):
     def detalhar_item(item_id):
         domain.buscar_item_ou_erro(item_id)
         item = next(row for row in domain.listar_itens() if row["id"] == item_id)
-        return {"item": item, "photo_ids": domain.listar_fotos(item), "assets": [dict(row) for row in obter_banco().execute("SELECT * FROM assets WHERE item_id=? ORDER BY state,tag", (item_id,))],
-                "balances": [dict(row) for row in obter_banco().execute("SELECT b.*,l.name,l.usable FROM balances b JOIN locations l ON l.id=b.location_id WHERE item_id=?", (item_id,))],
+        return {"item": item, "photo_ids": domain.listar_fotos(item), "assets": [dict(row) for row in obter_banco().execute("SELECT id,item_id,tag,serial,state,assignee,condition,due_date FROM assets WHERE item_id=? ORDER BY state,tag", (item_id,))],
                 "loans": [dict(row) for row in obter_banco().execute("SELECT * FROM loans WHERE item_id=? AND quantity>returned ORDER BY id DESC", (item_id,))], "movements": domain.listar_movimentacoes(item_id, 40)}
 
     @aplicacao.post("/api/items")
@@ -350,16 +326,15 @@ def create_app(configuracoes_sobrescritas=None):
     def obter_resumo_do_estoque():
         linhas_do_resumo = obter_banco().execute("""
             WITH balance_totals AS (
-                SELECT b.item_id, SUM(b.quantity) stored,
-                       SUM(CASE WHEN l.usable=1 THEN b.quantity ELSE 0 END) available
-                FROM balances b JOIN locations l ON l.id=b.location_id GROUP BY b.item_id
+                SELECT b.item_id, SUM(b.quantity) stored, SUM(b.quantity) available
+                FROM balances b GROUP BY b.item_id
             ), asset_totals AS (
                 SELECT a.item_id,
-                       SUM(CASE WHEN a.state='available' AND l.usable=1 THEN 1 ELSE 0 END) available,
+                       SUM(CASE WHEN a.state='available' THEN 1 ELSE 0 END) available,
                        SUM(CASE WHEN a.state='in_use' THEN 1 ELSE 0 END) assigned,
                        SUM(CASE WHEN a.state='maintenance' THEN 1 ELSE 0 END) maintenance,
                        SUM(CASE WHEN a.state='in_use' AND a.due_date<date('now','-3 hours') THEN 1 ELSE 0 END) overdue
-                FROM assets a LEFT JOIN locations l ON l.id=a.location_id GROUP BY a.item_id
+                FROM assets a GROUP BY a.item_id
             ), loan_totals AS (
                 SELECT item_id, SUM(quantity-returned) assigned,
                        SUM(CASE WHEN quantity>returned THEN 1 ELSE 0 END) active,

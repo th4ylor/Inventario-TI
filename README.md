@@ -1,6 +1,6 @@
 # Inventário de TI · Casa Nova
 
-Aplicação web funcional para controlar os equipamentos e materiais da sala de TI, com uma API própria e um adaptador PHP preparado para integração com o Casa Nova. O servidor analisado não foi modificado.
+Aplicação web funcional para controlar equipamentos e materiais de TI, com uma API própria e um adaptador PHP preparado para integração com o Casa Nova. O servidor analisado não foi modificado.
 
 Leia a [análise da aplicação existente](docs/ANALISE-CASA-NOVA.md) e o [contrato de integração](docs/INTEGRACAO.md).
 
@@ -8,7 +8,7 @@ Leia a [análise da aplicação existente](docs/ANALISE-CASA-NOVA.md) e o [contr
 
 Execute **INICIAR.cmd** e abra **http://127.0.0.1:8790**. As dependências locais já foram instaladas na pasta `.dependencies` deste projeto. O script encontra o Python do runtime do Codex quando disponível.
 
-No primeiro acesso, crie seu administrador com senha de pelo menos 12 caracteres. O inventário começa sem equipamentos cadastrados. A única localização inicial é “Sala de TI”; crie armários, prateleiras e caixas na tela de localizações. Nenhuma conta ou equipamento de teste é inserido nos dados reais.
+No primeiro acesso, crie seu administrador com senha de pelo menos 12 caracteres. O inventário começa sem equipamentos cadastrados e mantém um saldo geral, sem divisão por sala ou armário. Nenhuma conta ou equipamento de teste é inserido nos dados reais.
 
 Em outro computador, instale Python 3.11.2 ou mais recente, execute **CONFIGURAR.cmd** com internet e depois **INICIAR.cmd**. Também é possível usar:
 
@@ -24,29 +24,27 @@ O endereço padrão só é acessível neste computador. Para a equipe usar pelo 
 
 ## Uso
 
-Na **Visão geral**, use **Usar uma foto** para iniciar o cadastro ou **Localizar por código** para abrir um item pela etiqueta. O cadastro tem duas etapas. Em **Identificação**, registre o nome e a categoria e revise os dados técnicos. Em **Estoque**, confirme a quantidade, a localização e os limites de reposição.
+Na **Visão geral**, use **Usar uma foto** para iniciar o cadastro ou **Localizar por código** para abrir um item pela etiqueta. O cadastro tem duas etapas. Em **Identificação**, registre o nome e a categoria e revise os dados técnicos. Em **Estoque**, confirme a quantidade e os limites de reposição.
 
 | Aba | Onde encontrar cada informação |
 | --- | --- |
 | Catálogo | Busca, filtros e exportação. Abra um item para consultar o estoque, a ficha técnica ou o histórico e gerar etiquetas. |
 | Movimentações | Entradas e saídas no histórico. Em **Entregas em aberto**, consulte os responsáveis, as quantidades pendentes e os prazos. |
 | Reposição | Itens no mínimo ou esgotados, quantidade a repor e registro da entrada. |
-| Localizações | Sala, armários e prateleiras, com indicação de disponibilidade. |
 | Configurações | Situação da identificação por foto, e-mail, integração e orientações de backup. |
 | Usuários e acessos | Gestão de contas pelo administrador local. |
 
-1. Crie as localizações físicas.
-2. Cadastre um modelo/variante. Escolha **por quantidade** para materiais intercambiáveis ou **individual** para cada equipamento ter seu patrimônio.
-3. Anexe uma foto, se desejar. A quantidade e a condição são sempre confirmadas por uma pessoa.
-4. Defina o mínimo e a meta de saldo disponível.
-5. Conte o estoque inicial e imprima as etiquetas QR.
-6. Registre cada entrada, retirada, empréstimo, devolução ou transferência. Não edite saldos diretamente.
+1. Cadastre um modelo/variante. Escolha **por quantidade** para materiais intercambiáveis ou **individual** para cada equipamento ter seu patrimônio.
+2. Anexe uma foto, se desejar. A quantidade e a condição são sempre confirmadas por uma pessoa.
+3. Defina o mínimo e a meta de saldo disponível.
+4. Conte o estoque inicial e imprima as etiquetas QR.
+5. Registre cada entrada, retirada, empréstimo ou devolução. Não edite saldos diretamente.
 
-Equipamentos individuais têm ciclo de disponível → em uso/manutenção → retorno ou baixa. A baixa é definitiva nesta versão. Para quantidades, diferencie **retirada**, que baixa o saldo sem devolução pendente, de **empréstimo**, que registra o destinatário e controla quanto pode ser devolvido. Devoluções parciais são permitidas. Itens por quantidade sem condição de uso devem ser transferidos para um local indisponível/quarentena.
+Equipamentos individuais têm ciclo de disponível → em uso/manutenção → retorno ou baixa. A baixa é definitiva nesta versão. Para quantidades, diferencie **retirada**, que baixa o saldo sem devolução pendente, de **empréstimo**, que registra o destinatário e controla quanto pode ser devolvido. Devoluções parciais são permitidas.
 
 Cada item representa uma variante: cabos de comprimentos diferentes, fontes de tensões diferentes e memórias de capacidades diferentes devem ter cadastros separados. As contagens são inteiras; para materiais a metro, registre metros inteiros ou escolha outra unidade de controle adequada.
 
-O mínimo é consolidado por variante em todas as localizações utilizáveis. O alerta abre quando o saldo é menor ou igual ao mínimo, inclusive zero. A ciência do responsável não encerra o alerta. A reposição acima do mínimo encerra o incidente, e uma queda futura abre outro.
+O mínimo é calculado sobre o saldo geral de cada item. O alerta abre quando o saldo é menor ou igual ao mínimo, inclusive zero. A ciência do responsável não encerra o alerta. A reposição acima do mínimo encerra o incidente, e uma queda futura abre outro.
 
 ## Identificação por foto
 
@@ -80,7 +78,7 @@ Não há tarefa instalada automaticamente. A rotina processa uma fila persistent
 - O banco usa transações e restrições para impedir saldo negativo, dupla atribuição e repetição de operações. A trilha de movimentações não permite UPDATE/DELETE pela aplicação.
 - A imutabilidade de histórico não é proteção contra um administrador do sistema operacional que altere o arquivo do banco. Proteja o diretório de dados e as cópias.
 - Fotos e QR exigem autenticação. O QR abre o cadastro; não funciona como autorização para retirar itens.
-- A leitura de QR pela própria câmera do navegador depende de `BarcodeDetector`. Quando indisponível, use a câmera do celular para abrir o link ou digite/leia o código no campo de localização.
+- A leitura de QR pela própria câmera do navegador depende de `BarcodeDetector`. Quando indisponível, use a câmera do celular para abrir o link ou digite/leia o código no campo de busca por patrimônio.
 - Baixa individual e ajustes devem ser usados com cuidado. Corrija movimentos indevidos por movimentos compensatórios e mantenha o motivo.
 - SQLite deve ficar em disco local e uma instância do serviço. Escala, alta disponibilidade e integração em produção exigem homologação específica.
 
