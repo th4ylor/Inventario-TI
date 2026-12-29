@@ -16,6 +16,7 @@ const icones_svg = {
  location:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
  settings:'<path d="m10 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 2 2 3-1 1-3 3-1 1-3-2-2 1-3-3-2-2 1-2-2Z"/><circle cx="12" cy="11" r="3"/>',
  users:'<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6m4 11v-3a6 6 0 0 0-4-5"/>',
+ briefcase:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18m-11 0v2h4v-2"/>',
  scan:'<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 12h18M8 7v3m4-3v3m4-3v3M8 15v2m4-2v2m4-2v2"/>',
  logout:'<path d="M9 4H4v16h5m5-12 4 4-4 4m-6-4h10"/>',
  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -53,6 +54,7 @@ const estado = {
  pagina: 1,
  versao: 0,
  modoFoco: false,
+ abaPrestadores: 'recommended',
  carregandoVisaoGeral: true,
  tokenCsrf: consultar_elemento('meta[name="inventory-csrf"]').content
 };
@@ -366,20 +368,20 @@ function nome_da_situacao_do_prestador(situacao) {
  return situacao === 'not_recommended' ? 'Não recomendado' : situacao === 'recommended' ? 'Recomendado' : 'Sem avaliação suficiente';
 }
 function montar_tela_de_prestadores(prestadores) {
- const recomendados = prestadores.filter(p => p.status === 'recommended').length;
+ const recomendados = prestadores.filter(p => p.status !== 'not_recommended').length;
  const naoRecomendados = prestadores.filter(p => p.status === 'not_recommended').length;
- const cards = prestadores.length ? prestadores.map(p => `<article class="provider-card ${p.status==='not_recommended'?'provider-not-recommended':''}">
+ const exibidos = prestadores.filter(p => estado.abaPrestadores === 'blacklist' ? p.status === 'not_recommended' : p.status !== 'not_recommended');
+ const cards = exibidos.length ? exibidos.map(p => `<article class="provider-card ${p.status==='not_recommended'?'provider-not-recommended':''}">
   <div class="provider-card-head"><div><h2>${escapar_html(p.name)}</h2><p class="provider-service">${escapar_html(p.service_type)}</p></div><span class="badge ${p.status==='not_recommended'?'red':p.status==='recommended'?'':'gray'}">${nome_da_situacao_do_prestador(p.status)}</span></div>
   <div class="provider-meta">${p.contact?`<p><strong>Contato</strong> ${escapar_html(p.contact)}</p>`:''}${p.usual_price?`<p><strong>Preço usual</strong> ${escapar_html(p.usual_price)}</p>`:''}<p><strong>Avaliação</strong> ${p.rating?`${'★'.repeat(p.rating)}${'☆'.repeat(5-p.rating)} (${p.rating}/5)`:'Ainda não avaliado'}</p></div>
-  ${p.notes?`<div class="provider-notes"><strong>Observações internas</strong><p>${escapar_html(p.notes)}</p></div>`:''}
-  <footer><small>Atualizado em ${escapar_html(formatar_data_hora(p.updated_at))} por ${escapar_html(p.updated_by)}</small>${tem_permissao('write')?`<button class="text-button" data-action="edit-provider" data-id="${p.id}">Editar cadastro</button>`:''}</footer>
+  ${estado.abaPrestadores === 'blacklist'?`<div class="provider-notes"><strong>Motivo do registro</strong><p>${escapar_html(p.notes||'Motivo não informado. Edite o cadastro para registrar os fatos relevantes.')}</p></div>`:p.notes?`<div class="provider-notes"><strong>Observações internas</strong><p>${escapar_html(p.notes)}</p></div>`:''}
+  <footer><small>${estado.abaPrestadores==='blacklist'?'Na lista desde':'Atualizado em'} ${escapar_html(formatar_data_hora(p.updated_at))} por ${escapar_html(p.updated_by)}</small>${tem_permissao('write')?`<button class="text-button" data-action="edit-provider" data-id="${p.id}">Editar cadastro</button>`:''}</footer>
  </article>`).join('') : montar_estado_vazio('Nenhum prestador cadastrado', 'Cadastre manualmente os profissionais conhecidos pela equipe.');
- return `<section class="provider-directory"><div class="provider-summary"><article><small>Total de prestadores</small><strong>${prestadores.length}</strong><span class="provider-summary-mark">◉</span></article><article class="recommended"><small>Recomendados</small><strong>${recomendados}</strong><span class="provider-summary-mark">✓</span></article><article class="not-recommended"><small>Não recomendados</small><strong>${naoRecomendados}</strong><span class="provider-summary-mark">!</span></article></div><div class="provider-tools"><label class="provider-search">Buscar prestador<input id="provider-search" type="search" placeholder="Nome, serviço ou contato" autocomplete="off"></label><label>Recomendação<select id="provider-status-filter"><option value="">Todas as situações</option><option value="recommended">Recomendado</option><option value="unrated">Sem avaliação suficiente</option><option value="not_recommended">Não recomendado</option></select></label><p class="small muted">Cadastro interno da equipe · Dados mantidos manualmente</p><span class="provider-results-count">${prestadores.length} ${prestadores.length===1?'prestador':'prestadores'}</span></div><div id="provider-list" class="provider-grid">${cards}</div></section>`;
+ return `<section class="provider-directory"><div class="provider-tabs" role="tablist" aria-label="Listas de prestadores"><button role="tab" aria-selected="${estado.abaPrestadores==='recommended'}" data-provider-tab="recommended">✓ Recomendados (${recomendados})</button><button role="tab" aria-selected="${estado.abaPrestadores==='blacklist'}" data-provider-tab="blacklist">♧ Não recomendados / Lista negra (${naoRecomendados})</button></div>${estado.abaPrestadores==='blacklist'?'<div class="provider-warning"><strong>Atenção:</strong> os prestadores abaixo estão na lista negra da equipe e não devem ser acionados sem aprovação prévia.</div>':''}<div class="provider-tools"><label class="provider-search">Buscar prestador<input id="provider-search" type="search" placeholder="${estado.abaPrestadores==='blacklist'?'Buscar na lista negra':'Buscar por nome, serviço ou contato'}" autocomplete="off"></label><p class="small muted">Cadastro interno da equipe · Dados mantidos manualmente</p><span class="provider-results-count">${exibidos.length} ${exibidos.length===1?'prestador':'prestadores'}</span></div><div id="provider-list" class="provider-grid">${cards}</div></section>`;
 }
 async function atualizar_lista_de_prestadores() {
  const consulta = consultar_elemento('#provider-search').value;
- const situacao = consultar_elemento('#provider-status-filter').value;
- const parametros = new URLSearchParams(); if (consulta) parametros.set('q', consulta); if (situacao) parametros.set('status', situacao);
+ const parametros = new URLSearchParams(); if (consulta) parametros.set('q', consulta);
  const dados = await chamar_api('/providers' + (parametros.size ? '?' + parametros : ''));
  consultar_elemento('#provider-list').innerHTML = montar_tela_de_prestadores(dados.providers).match(/<div id="provider-list" class="provider-grid">([\s\S]*)<\/div><\/section>$/)?.[1] || '';
 }
@@ -441,7 +443,6 @@ async function renderizar_tela() {
  if (telaAtual === 'providers') {
   const campo = consultar_elemento('#provider-search'); let timer;
   campo.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(tratar_falha_assincrona(atualizar_lista_de_prestadores), 180); });
-  consultar_elemento('#provider-status-filter').addEventListener('change', tratar_falha_assincrona(atualizar_lista_de_prestadores));
  }
  if (telaAtual === 'inventory') {
   consultar_elemento('#inventory-search').addEventListener('input', evento => {
@@ -1314,6 +1315,13 @@ document.addEventListener('click', tratar_falha_assincrona(async evento => {
 
  const botaoFechar = evento.target.closest('.close-modal');
  if (botaoFechar) { fechar_modal(); return; }
+
+ const abaPrestadores = evento.target.closest('[data-provider-tab]');
+ if (abaPrestadores) {
+  estado.abaPrestadores = abaPrestadores.dataset.providerTab;
+  await renderizar_tela();
+  return;
+ }
 
  const botaoDeNavegacao = evento.target.closest('button[data-view]');
  if (botaoDeNavegacao) {
