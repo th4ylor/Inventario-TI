@@ -7,12 +7,14 @@
   <title>Inventário de TI · Casa Nova</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/theme.js"></script>
   <script src="/static/liquid-glass.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <section id="auth" class="auth-wrap" hidden>
     <div class="auth-card" data-liquid-glass data-lg-depth="12" data-lg-strength="34" data-lg-cab="1.6" data-lg-blur="14" data-lg-saturate="1.45" data-lg-brightness="1.05">
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Ativar modo noturno" title="Ativar modo noturno" aria-pressed="false"></button>
       <div class="auth-brand"><img src="/static/mark.svg" alt="" width="36" height="36"><span>Inventário Casa Nova</span></div>
       <h1 id="auth-title">Acessar inventário</h1>
       <p id="auth-description" class="muted"></p>
@@ -30,6 +32,7 @@
   <div id="workspace" class="workspace" hidden>
     <aside class="sidebar" id="navigation">
       <div class="brand" data-liquid-glass data-lg-depth="8" data-lg-strength="22" data-lg-cab="1.0" data-lg-blur="14" data-lg-saturate="1.45" data-lg-brightness="1.03"><img src="/static/mark.svg" alt="" width="34" height="34"><div><strong>Inventário de TI</strong><small>Casa Nova</small></div></div>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Ativar modo noturno" title="Ativar modo noturno" aria-pressed="false"></button>
       <div class="nav-dock" data-liquid-glass data-lg-depth="16" data-lg-strength="58" data-lg-cab="1.8" data-lg-blur="12" data-lg-saturate="1.65" data-lg-brightness="1.05">
         <nav aria-label="Estoque">
           <button data-view="dashboard" class="nav-item" title="Visão geral" aria-label="Visão geral"><span data-icon="dashboard"></span><span class="nav-label">Visão geral</span></button>
@@ -45,7 +48,7 @@
       </div>
     </aside>
     <main id="main" tabindex="-1">
-      <div class="mobile-brand"><img src="/static/mark.svg" alt="" width="28" height="28"><strong>Casa Nova</strong><span>Inventário de TI</span></div>
+      <div class="mobile-brand"><img src="/static/mark.svg" alt="" width="28" height="28"><strong>Casa Nova</strong><span>Inventário de TI</span><button type="button" class="theme-toggle" data-theme-toggle aria-label="Ativar modo noturno" title="Ativar modo noturno" aria-pressed="false"></button></div>
       <header class="page-heading">
         <div class="page-title-wrap">
           <h1 id="page-title">Visão geral</h1>

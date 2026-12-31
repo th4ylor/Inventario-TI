@@ -37,6 +37,13 @@ class TestesDoInventario(unittest.TestCase):
     def tearDown(self):
         self.diretorio_temporario.cleanup()
 
+    def test_arquivo_de_tema_e_referencia_na_pagina(self):
+        recurso = self.cliente.get('/static/theme.js')
+        self.assertEqual(recurso.status_code, 200)
+        pagina = self.cliente.get('/')
+        self.assertEqual(pagina.status_code, 200)
+        self.assertIn(b'<script src="/static/theme.js"></script>', pagina.data)
+
     def enviar_requisicao(self,caminho,dados,metodo='POST',chave=None,cliente_http=None,token_csrf=None):
         cliente_da_requisicao = cliente_http or self.cliente
         cabecalhos = {
